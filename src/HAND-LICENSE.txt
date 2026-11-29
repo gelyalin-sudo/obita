@@ -1,0 +1,34 @@
+Adapted mesh: https://github.com/immersive-web/webxr-input-profiles/tree/main/packages/assets/profiles/generic-hand
+
+MIT License
+
+Copyright (c) 2019 Amazon
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is furnished
+to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice (including the next
+paragraph) shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS
+OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF
+OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Active anatomical hand model (revision 7): MakeHuman Community base mesh and default rig weights, CC0.
+https://github.com/makehumancommunity/makehuman/blob/master/LICENSE.md
+https://github.com/makehumancommunity/makehuman/tree/master/makehuman/data
+Anatomy morph targets: Mindfront (thenar eminence, hypothenar, finger correction), jujube (knobby knuckles), CC0.
+https://static.makehumancommunity.org/assets/assetpacks/hands01.html
+Skin colour atlas: OnlyTheGhosts, Young Eurasian Female skin, CC0. Only the hand UV regions are used.
+https://static.makehumancommunity.org/assets/assetpacks/skins01.html
+Adaptations: hand-only extraction, anatomical targets, joint-preserving grip pose, subdivision,
+UV-region crop, derived micro-normal and roughness maps, runtime touch morph.
+The previous MIT model remains in source for compatibility/reference but is no longer the active hand.

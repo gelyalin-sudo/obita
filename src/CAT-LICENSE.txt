@@ -1,0 +1,5 @@
+Tabby Cat — Grab3D
+Source: https://grab3d.com/models/animals/cat/
+CC0-1.0: https://creativecommons.org/publicdomain/zero/1.0/
+AI-assisted source mesh and textures (Meshy), cleaned by Grab3D.
+Adaptations for Obita: polygon reduction with UV preservation, orientation, skin weights, skeletal rest/walk/pet motion.
