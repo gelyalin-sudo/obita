@@ -14,7 +14,10 @@ function canvasTexture(T,key,paint){if(textures.has(key))return textures.get(key
 function build(T,data,r,procedural){
  const p=new T.Group();p.name=r.id;p.userData.roomId=r.id;p.userData.realisticBedroom=true;
  const factor=Math.sqrt((Number(r.weight)||19.55)/19.55),w=3.5*factor,d=(19.55/3.5)*factor,H=2.72,L=-w/2,R=w/2,B=-d/2,F=d/2,day=data.light==='day',off=data.light==='off',night=!day&&!off,colors=data.colors,cfg=data.furniture[r.id]||{},on=k=>cfg[k]!==false;
- p.userData.bounds={minX:L+.17,maxX:R-.17,minZ:B+.17,maxZ:F-.17};p.userData.preferredSpawn={x:R-.48,z:F-.6};p.userData.approximateDimensions={width:w,depth:d,height:H};
+ p.userData.bounds={minX:L+.17,maxX:R-.17,minZ:B+.17,maxZ:F-.17};
+ p.userData.preferredSpawn={x:R-1.15,z:F-.71};
+ p.userData.preferredLook=new T.Vector3(-.52,.97,-1.05);
+ p.userData.approximateDimensions={width:w,depth:d,height:H};
  const surfaces=window.InteriorSurfaces,soft=window.SoftFurnishings?.make(T);
  const mat=(color,roughness=.75,metalness=0)=>new T.MeshStandardMaterial({color,roughness,metalness});
  const surface=(kind,color)=>surfaces?surfaces.material(T,kind,color):mat(color);
@@ -63,12 +66,40 @@ function build(T,data,r,procedural){
  if(on('divider')){const curtainGroup=group('divider');curtainGroup.userData.action='divider';box(curtainGroup,0,H-.055,-.22,w-.1,.018,.024,white);if(cfg.dividerClosed)drape(curtainGroup,0,-.22,w-.18,2.59);else{drape(curtainGroup,L+.19,-.22,.34,2.59);drape(curtainGroup,R-.19,-.22,.34,2.59,1);}}
  if(on('table')){const table=group('table');if(cfg.tableShape==='rect')round(table,-.25,.46,.90,.75,.05,.52,oak,.025);else cylinder(table,-.25,.46,.90,.36,.05,oak);cylinder(table,-.25,.23,.90,.11,.46,oak,.20);vase(table,-.25,.49,.90,.11);contact(-.25,.9,.9,.9,.16);}
  // The sky, area lights, and shadow casting sun are independent real light sources.
- if(window.RectAreaLightUniformsLib){const windowLight=new T.RectAreaLight(day?'#dce9ef':'#9fb4d3',day?3.4:off?.08:.13,2.25,1.45);windowLight.position.set(0,1.65,B+.16);windowLight.lookAt(0,1.25,0);p.add(windowLight);}
- const sun=new T.DirectionalLight('#ffe7bd',day?1.65:0);sun.position.set(-2.5,4.4,B-5);sun.target.position.set(.2,.1,.9);sun.castShadow=day;sun.shadow.mapSize.set(data.quality==='low'?1024:2048,data.quality==='low'?1024:2048);Object.assign(sun.shadow.camera,{left:-4,right:4,top:4,bottom:-4,near:.1,far:20});sun.shadow.bias=-.00025;sun.shadow.normalBias=.02;sun.shadow.radius=3;p.add(sun,sun.target);
- const ambient=new T.HemisphereLight(day?'#dce7ed':'#e5cfb1','#806b52',day?.12:off?.10:.14);p.add(ambient);
+ if(window.RectAreaLightUniformsLib){
+  const windowLight=new T.RectAreaLight(day?'#eef0e8':'#a6b8d3',day?4.5:off?.10:.18,2.25,1.45);
+  windowLight.position.set(-.22,1.76,B+.16);
+  windowLight.lookAt(.4,.86,.5);
+  p.add(windowLight);
+  if(day)surfaces?.area(T,p,'#eed3ab',1.20,1.55,.64,R-.28,.42,.65,L+.35,.56,-.35,'warm-floor-bounce');
+ }
+ const sun=new T.DirectionalLight('#ffe6bf',day?2.0:0);
+ sun.name='window-sun';
+ sun.position.set(-2.6,4.5,B-5);
+ sun.target.position.set(.42,.20,.77);
+ sun.castShadow=day;
+ sun.shadow.mapSize.setScalar(data.quality==='low'?1024:2048);
+ Object.assign(sun.shadow.camera,{left:-4,right:4,top:4,bottom:-4,near:.1,far:20});
+ sun.shadow.bias=-.00018;sun.shadow.normalBias=.014;sun.shadow.radius=3;
+ p.add(sun,sun.target);
+ const ambient=new T.HemisphereLight(day?'#e7e8e1':'#e5cfb1',day?'#bd9e76':'#806b52',day?.30:off?.10:.14);
+ p.add(ambient);
  for(const x of [L+.075,R-.075])box(p,x,H-.065,0,.015,.018,d-.1,glow);for(const z of [B+.075,F-.075])box(p,0,H-.065,z,w-.1,.018,.015,glow);
  if(night)surfaces?.cove(T,p,w,d,3.8);
- const shadeMat=linen.clone();shadeMat.side=T.DoubleSide;const lamp=cylinder(p,0,H-.30,.4,.30,.28,shadeMat);cylinder(p,0,H-.445,.4,.295,.014,glow);cylinder(p,0,H-.08,.4,.035,.16,gold);
+ const shadeMat=linen.clone();
+ shadeMat.side=T.DoubleSide;
+ shadeMat.emissive=new T.Color('#c1a276');
+ shadeMat.emissiveIntensity=off?0:day?.08:.38;
+ const pendant=mesh(p,new T.CylinderGeometry(.245,.288,.27,40,1,true),shadeMat,0,H-.30,.4);
+ pendant.name='woven-pendant-shade';
+ const trim=shadeMat.clone();
+ trim.color.multiplyScalar(.78);
+ for(const [y,radius] of [[H-.165,.245],[H-.435,.288]]){
+  const rim=mesh(p,new T.TorusGeometry(radius,.0035,8,48),trim,0,y,.4);
+  rim.rotation.x=Math.PI/2;
+ }
+ cylinder(p,0,H-.400,.4,.261,.009,glow);
+ cylinder(p,0,H-.08,.4,.035,.16,gold);
  if(!off){if(surfaces)surfaces.ceilingLight(T,p,{y:H-.51,z:.4,power:day?.35:3.8,quality:data.quality,color:'#ffe3bb'});const reading=new T.PointLight('#ffd5a0',day?.08:.55,2,2);reading.position.set(L+.38,1.04,bedZ+1);p.add(reading);}
  window.RoomCraft?.enrich(T,p,'living',{w,d,data});surfaces?.patchUV(T,p);p.userData.renderProfile='bedroom-pathtraced-v2';window.BedroomLightmaps?.apply(T,p,data,factor);return p;
 }
