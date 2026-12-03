@@ -84,7 +84,38 @@ function furnitureRoom(){return selectedRooms().find(r=>r.id===activeSpace)||sel
 function furniturePanel(){const r=furnitureRoom();if(!r)return '<h2>Мебель</h2><p>Сначала выберите помещение во вкладке «Квартира».</p>';const cfg=brief.furniture?.[r.id]||{},keys=furnitureKeys(r.type);return `<h2>Что будет в комнате?</h2><p class="panel-help">Добавляйте и убирайте предметы — результат сразу виден справа.</p><label class="field">Помещение<select id="furniture-room">${selectedRooms().map(x=>`<option value="${x.id}" ${x.id===r.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label><div class="furniture-toggles">${keys.map(k=>`<button class="furniture-toggle ${cfg[k]!==false?'active':''}" data-action="furniture-toggle" data-room="${r.id}" data-key="${k}" aria-pressed="${cfg[k]!==false}"><span>${furnitureNames[k]}</span><span class="toggle-track"><i></i></span></button>`).join('')}</div>${keys.includes('sofa')?`<h3>Какой диван?</h3><div class="chips">${[['straight','Прямой'],['corner','С шезлонгом']].map(([k,n])=>`<button class="chip ${(cfg.sofaShape||'straight')===k?'active':''}" data-action="furniture-variant" data-room="${r.id}" data-key="sofaShape" data-value="${k}">${n}</button>`).join('')}</div>`:''}${['living','bedroom','child','studio','other'].includes(r.type)?`<h3>Форма столика</h3><div class="chips">${[['round','Круглый'],['rect','Прямоугольный']].map(([k,n])=>`<button class="chip ${(cfg.tableShape||'round')===k?'active':''}" data-action="furniture-variant" data-room="${r.id}" data-key="tableShape" data-value="${k}">${n}</button>`).join('')}</div>`:''}<p class="notice">Мебель в 3D — объёмные эскизы. Они показывают сочетания и формы, а не точные модели из магазина. Изменения здесь не пересчитывают смету демоквартиры.</p><button class="text-btn" data-action="preview-mode" data-mode="catalog">Посмотреть реальные товары ↗</button>`;}
 function isConnectedWalk(){return walkMode&&projectMode==='ufa'&&styleFor().id==='classic'&&brief.spaces.length===4&&brief.spaces.every((r,i)=>r.id==='space-ufa-'+i&&r.type===['living','kitchen','hall','bath'][i]&&r.selected!==false&&Math.abs(Number(r.area)-[19.55,9.82,8.95,4.22][i])<.01);}
 function threeData(){return {connected:isConnectedWalk(),ufa:projectMode==='ufa'&&styleFor().id==='classic'&&brief.spaces.length===4&&brief.spaces.every((r,i)=>r.id==='space-ufa-'+i&&r.type===['living','kitchen','hall','bath'][i]),palette:brief.palette,rooms:planRects(),colors:chosenColors(),style:styleFor().id,light:sceneLight,focus:sceneFocus,furniture:brief.furniture||{},walk:walkMode};}
-function bindThreeScene(){const host=$('#three-canvas');if(!host||!window.Svoya3D)return;const overlay=document.createElement('div');overlay.className='scene-loading';overlay.setAttribute('role','status');overlay.innerHTML='<span class=loading-orbit></span><strong>Готовим пространство</strong><small>Загружаем материалы и освещение</small>';host.parentElement.append(overlay);const data=threeData();setTimeout(()=>{if(host.isConnected)window.Svoya3D.mount(host,data,handleWalkAction);},60);}
+let threeLoading;
+function loadThreeScene(){
+ if(threeLoading)return threeLoading;
+ if(window.Svoya3D)return Promise.resolve();
+ const assets=$('#obita-3d-assets').content.querySelectorAll('script[src]');
+ threeLoading=Promise.allSettled(Array.from(assets,asset=>new Promise((resolve,reject)=>{
+  const script=document.createElement('script');
+  script.async=false;
+  script.onload=resolve;
+  script.onerror=()=>{script.remove();reject(new Error('Не загрузился ресурс 3D: '+asset.getAttribute('src')));};
+  script.src=asset.getAttribute('src');
+  document.head.appendChild(script);
+ }))).then(results=>{
+  const failure=results.find(result=>result.status==='rejected');
+  if(failure||!window.Svoya3D)throw failure?.reason||new Error('3D-библиотека не загрузилась');
+ });
+ return threeLoading;
+}
+function bindThreeScene(){
+ const host=$('#three-canvas');if(!host)return;
+ const overlay=document.createElement('div');overlay.className='scene-loading';overlay.setAttribute('role','status');overlay.innerHTML='<span class=loading-orbit></span><strong>Готовим пространство</strong><small>Загружаем материалы и освещение</small>';host.parentElement.append(overlay);
+ requestAnimationFrame(()=>{
+  if(!host.isConnected)return;
+  loadThreeScene().then(()=>{
+   if(host.isConnected)window.Svoya3D.mount(host,threeData(),handleWalkAction);
+  }).catch(error=>{
+   if(!host.isConnected)return;
+   host.textContent='3D не загрузилось. Обновите страницу или откройте «Схема» или «Образы».';
+   host.classList.add('three-error');handleWalkAction('scene-error');console.error(error);
+  });
+ });
+}
 
 let appScreen='welcome',projectMode='personal',personalWorkspace=null,ufaWorkspace=null,flowStage=0,walkMode=false,welcomeEvening=false,lastSnapshot=null;
 const stages=[{title:'Квартира',description:'Добавьте план и выберите комнаты',panels:['files','rooms']},{title:'Ваш вкус',description:'Найдите стиль и любимые сочетания',panels:['style','colors','board']},{title:'Бюджет',description:'Задайте сумму и состав мебели',panels:['budget','furniture']},{title:'Результат',description:'Проверьте и сохраните концепцию',panels:['project','lighting']}];

@@ -98,13 +98,17 @@ function buildModel(data){
 }
 let realisticProfile=false,experience=null,poseTransition=null,sceneReady=false;
 let renderer,scene,camera,model,host,observer,frame=0,lastData,focusKey='',theta=.7,phi=.8,distance=13,target,abort;
+let roomVisibility,interiorLights=[],coat,viewportWidth=0,viewportHeight=0,reflectionFrame=0;
+let pixelScale=1,frameBudget=0,budgetSamples=0;
 let standReturn=null,paused=false;
 let walkPos,walkYaw=0,walkPitch=0,walkBounds,obstacles=[],pose='stand',keys=new Set(),moving=false,lastTime=0,jumpStart=0,callback=()=>{},reducedMotion=false;
 const roomEnvironments=new Map();
+const coatPosition=new T.Vector3();
 // Opt-in local diagnostics are rendered in the page for browser QA.
 const qaEnabled=typeof location!=='undefined'&&new URLSearchParams(location.search).has('qa');
 let qaLifeMs=0,qaDrawMs=0,qaRenderMs=0;let qaLast=0,qaPaint=0,qaFrames=[],qaBadCat=0,qaContactMax=0;
-function qaReadout(now){if(!qaEnabled||!lastData.walk)return;const gap=now-qaLast;qaLast=now;if(gap>0&&gap<500)qaFrames.push(gap);if(qaFrames.length>120)qaFrames.shift();const d=experience?.debug?.(),cat=d?.owner?.runtime.debug().cat,door=d?.doors?.debug(),g=door?.gesture;if(cat&&cat.position.y<.1&&!d.nav.free(cat.position.x,cat.position.z,.17))qaBadCat++;if(g&&g.elapsed/g.duration>=.25&&g.elapsed/g.duration<.48){const target=door.doors.find(x=>x.id===g.id).handles[g.handle].getWorldPosition(new T.Vector3());qaContactMax=Math.max(qaContactMax,door.hand.position.distanceTo(target));}if(now-qaPaint<250)return;qaPaint=now;let el=document.getElementById('qa-readout');if(!el){el=document.createElement('output');el.id='qa-readout';el.className='qa-readout';el.setAttribute('aria-label','Диагностика прогулки');host.parentElement.appendChild(el);}const n=v=>v?.toFixed(2),f=qaFrames.length?1000/(qaFrames.reduce((a,b)=>a+b,0)/qaFrames.length):0;el.textContent=`QA · ${f.toFixed(1)} FPS · ${renderer.info.render.triangles} triangles
+function qaReadout(now){if(!qaEnabled||!lastData.walk)return;const gap=now-qaLast;qaLast=now;if(gap>0&&gap<500)qaFrames.push(gap);if(qaFrames.length>120)qaFrames.shift();const d=experience?.debug?.(),cat=d?.owner?.runtime.debug().cat,door=d?.doors?.debug(),g=door?.gesture;if(cat&&cat.position.y<.1&&!d.nav.free(cat.position.x,cat.position.z,.17))qaBadCat++;if(g&&g.elapsed/g.duration>=.25&&g.elapsed/g.duration<.48){const target=door.doors.find(x=>x.id===g.id).handles[g.handle].getWorldPosition(new T.Vector3());qaContactMax=Math.max(qaContactMax,door.hand.position.distanceTo(target));}if(now-qaPaint<250)return;qaPaint=now;let el=host.parentElement.querySelector('#qa-readout');if(!el){el=document.createElement('output');el.id='qa-readout';el.className='qa-readout';el.setAttribute('aria-label','Диагностика прогулки');host.parentElement.appendChild(el);}const n=v=>v?.toFixed(2),f=qaFrames.length?1000/(qaFrames.reduce((a,b)=>a+b,0)/qaFrames.length):0;el.textContent=`QA · ${f.toFixed(1)} FPS · ${renderer.info.render.triangles} triangles
+${renderer.info.render.calls} draw calls · ${Math.round(renderer.getPixelRatio()*100)}% render scale
 CPU life ${qaLifeMs.toFixed(1)} / draw ${qaDrawMs.toFixed(1)} / render ${qaRenderMs.toFixed(1)} ms
 Viewer ${n(walkPos.x)}, ${n(walkPos.z)} · yaw ${n(walkYaw)} · ${pose}
 Cat ${n(cat?.position.x)}, ${n(cat?.position.z)} · blocked samples ${qaBadCat} · waiting ${cat?.userData.waitingDoor||'none'}
@@ -173,42 +177,138 @@ function setupWalking(resetPosition){
 }
 function transitionPose(duration=1.35){if(!experience||reducedMotion){poseTransition=null;return;}poseTransition={from:camera.position.clone(),rotation:camera.quaternion.clone(),elapsed:0,duration};keys.clear();jumpStart=0;}
 function settleLook(point){const y=experience?.poseHeight(pose)??(pose==='sofa'?1.05:pose==='bed'?1.65:1.62),dx=point.x-walkPos.x,dz=point.z-walkPos.z;transitionPose(.55);walkYaw=Math.atan2(dx,-dz);walkPitch=Math.max(-1.05,Math.min(1.05,Math.atan2(point.y-y,Math.hypot(dx,dz))));}
+function sampleFrameBudget(elapsed){
+ if(!lastData.walk||elapsed<8||elapsed>200)return;
+ frameBudget=frameBudget?frameBudget*.93+elapsed*.07:elapsed;
+ if(++budgetSamples<45)return;
+ if(frameBudget>36)pixelScale=Math.max(.62,pixelScale-.12);
+ else if(frameBudget<19)pixelScale=Math.min(1,pixelScale+.08);
+ budgetSamples=0;
+}
 function tick(now){frame=0;if(!host||!renderer||document.hidden)return;if(paused){draw(now);lastTime=0;return;}const dt=Math.min(.10,(now-(lastTime||now))/1000);lastTime=now;
+ sampleFrameBudget(dt*1000);
  if(lastData.walk&&keys.size&&walkPos&&!poseTransition&&!experience?.isBusy()){if(pose!=='stand'&&experience){action('stand');return;}if(pose!=='stand'){pose='stand';walkPos=findSpawn(walkBounds,obstacles);}let forward=(keys.has('forward')?1:0)-(keys.has('back')?1:0),side=(keys.has('right')?1:0)-(keys.has('left')?1:0);const length=Math.hypot(forward,side)||1,speed=1.65*dt/length,dx=(Math.sin(walkYaw)*forward+Math.cos(walkYaw)*side)*speed,dz=(-Math.cos(walkYaw)*forward+Math.sin(walkYaw)*side)*speed;const steps=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.025));for(let i=0;i<steps;i++){if(canStand(walkPos.x+dx/steps,walkPos.z))walkPos.x+=dx/steps;if(canStand(walkPos.x,walkPos.z+dz/steps))walkPos.z+=dz/steps;}}
  if(poseTransition)poseTransition.elapsed=Math.min(poseTransition.duration,poseTransition.elapsed+dt);
  const lifeStart=performance.now();const lifeBusy=lastData.walk&&experience?.tick(dt,now,{pos:walkPos,pose,yaw:walkYaw});for(const ob of obstacles)if(ob.object.userData.dynamicCollision)ob.box.setFromObject(ob.object);qaLifeMs=performance.now()-lifeStart;const drawStart=performance.now();draw(now);qaDrawMs=performance.now()-drawStart;if(keys.size||jumpStart||lifeBusy||poseTransition)schedule();else lastTime=0;
 }
-// Cache static shadow maps. Stagger moving-shadow refreshes instead of rendering
-// every room's shadow pass for every camera frame. Mirrors reuse the same maps.
-function refreshInteriorShadows(now){
- if(!lastData?.ufa||!lastData.walk)return;
- const active=experience?.activeRoom?.(),practicals=[];
- model.traverse(o=>{if(o.isSpotLight&&o.name==='ceiling-practical')practicals.push(o);});
- let chosenPractical=practicals.find(o=>{let p=o.parent;while(p){if(p.name===active)return true;p=p.parent;}return false;});
- if(!chosenPractical)chosenPractical=practicals.slice().sort((a,b)=>a.getWorldPosition(new T.Vector3()).distanceToSquared(camera.position)-b.getWorldPosition(new T.Vector3()).distanceToSquared(camera.position))[0];
- for(const o of practicals){const selected=o===chosenPractical;if(selected&&!o.castShadow)o.shadow.needsUpdate=true;o.castShadow=selected;}
- const lights=[];model.traverse(o=>{if(o.isLight&&o.castShadow){o.shadow.autoUpdate=false;if(!o.shadow.map){o.shadow.needsUpdate=true;o.userData.shadowAt=now;}else lights.push(o);}});
- let chosen=null,best=0;
- for(const light of lights){const point=light.isDirectionalLight?light.target.getWorldPosition(new T.Vector3()):light.getWorldPosition(new T.Vector3());const near=Math.hypot(camera.position.x-point.x,camera.position.z-point.z)<3.3,interval=near?100:650,late=(now-(light.userData.shadowAt||0))/interval;if(late>1&&late>best){best=late;chosen=light;}}
- if(chosen){chosen.shadow.needsUpdate=true;chosen.userData.shadowAt=now;}
+// A room can only be seen through a doorway. Keep the current room and any
+// neighbors reached through doorways in the camera frustum.
+function makeRoomVisibility(data){
+ const {portals,roomGroups,navigation}=data;
+ const frustum=new T.Frustum(),viewProjection=new T.Matrix4(),seen=new Set();
+ const masks=new Map();
+ for(const [index,room] of roomGroups.entries()){
+  const layer=index+1;
+  masks.set(room.name,1<<layer);
+  // Keep the lights on the common layer so passing a doorway doesn't recompile shaders.
+  room.traverse(object=>{if(object.geometry)object.layers.set(layer);});
+ }
+ model.getObjectByName('cat')?.traverse(object=>object.layers.set(0));
+ const doors=portals.map(portal=>{
+  const x=Math.abs(Math.cos(portal.yaw))*.55+Math.abs(Math.sin(portal.yaw))*.30;
+  const z=Math.abs(Math.sin(portal.yaw))*.55+Math.abs(Math.cos(portal.yaw))*.30;
+  return {portal,opening:new T.Box3(new T.Vector3(portal.x-x,-.12,portal.z-z),new T.Vector3(portal.x+x,2.36,portal.z+z))};
+ });
+ function apply(active){
+  frustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  seen.clear();seen.add(navigation.roomAt(camera.position.x,camera.position.z,active));
+  for(let size=0;size!==seen.size;){
+   size=seen.size;
+   for(const {portal,opening} of doors){
+    if(seen.has(portal.from)===seen.has(portal.to))continue;
+    if(frustum.intersectsBox(opening)||opening.containsPoint(camera.position)){seen.add(portal.from);seen.add(portal.to);}
+   }
+  }
+  camera.layers.mask=1;
+  for(const room of seen)camera.layers.mask|=masks.get(room)||0;
+ }
+ return {apply,has:room=>seen.has(room),allLayers:(1<<(roomGroups.length+1))-1};
 }
-function draw(now=performance.now()){if(!host||!renderer)return;const w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;const desiredRatio=Math.min(window.devicePixelRatio||1,lastData.walk?1.0:1.75);if(renderer.getPixelRatio()!==desiredRatio)renderer.setPixelRatio(desiredRatio);if(renderer.domElement.width!==Math.floor(w*desiredRatio)||renderer.domElement.height!==Math.floor(h*desiredRatio))renderer.setSize(w,h,false);camera.aspect=w/h;
- const interiorFov=T.MathUtils.radToDeg(2*Math.atan(Math.tan(T.MathUtils.degToRad(51))/camera.aspect));
- camera.fov=lastData.walk?(realisticProfile?T.MathUtils.clamp(interiorFov,44,60):65):39;
- camera.updateProjectionMatrix();
+function prepareWalkRendering(){
+ camera.layers.set(0);
+ roomVisibility=model.userData.connected?makeRoomVisibility(model.userData):null;
+ const mirrors=[];interiorLights=[];coat=null;
+ model.traverse(object=>{
+  if(lastData.walk&&object.geometry?.walkIndex){object.geometry.setIndex(object.geometry.walkIndex);delete object.geometry.walkIndex;}
+  if(object.name==='skinned-short-coat')coat=object;
+  if(object.isReflector){
+   mirrors.push(object);
+   if(lastData.walk){const target=object.getRenderTarget(),scale=Math.min(1,640/Math.max(target.width,target.height));target.setSize(Math.round(target.width*scale),Math.round(target.height*scale));}
+  }
+  if(realisticProfile&&object.shadow&&(object.castShadow||object.name==='ceiling-practical')){
+   object.shadow.autoUpdate=false;
+   const practical=object.name==='ceiling-practical';
+   const size=Math.min(object.shadow.mapSize.x,practical?512:1024);
+   object.shadow.mapSize.set(size,size);
+   let room=object.parent;
+   while(room.parent!==model&&room.parent)room=room.parent;
+   interiorLights.push({object,room,practical,updated:-Infinity});
+  }
+ });
+ let lastReflectionFrame=-1;
+ for(const mirror of mirrors){
+  const renderReflection=mirror.onBeforeRender;
+  let lastReflection=-Infinity;
+  mirror.camera.layers.mask=roomVisibility?.allLayers??1;
+  mirror.onBeforeRender=function(...args){
+   const now=performance.now();
+   if(now-lastReflection<80||lastReflectionFrame===reflectionFrame)return;
+   lastReflection=now;
+   lastReflectionFrame=reflectionFrame;
+   const visibleMirrors=mirrors.filter(item=>item!==mirror&&item.visible);
+   for(const item of visibleMirrors)item.visible=false;
+   try{renderReflection.apply(this,args);}finally{
+    for(const item of visibleMirrors)item.visible=true;
+   }
+  };
+ }
+}
+
+// Keep baked lighting and reuse the realtime shadow maps between updates.
+function refreshInteriorShadows(now){
+ const active=experience?.activeRoom?.();
+ let next=null;
+ for(const entry of interiorLights){
+  const {object,room,practical}=entry;
+  if(practical){
+   const selected=!roomVisibility||room.name===active;
+   if(selected&&!object.castShadow)entry.updated=-Infinity;
+   object.castShadow=selected;
+  }
+  if(!object.castShadow||(roomVisibility&&!roomVisibility.has(room.name)))continue;
+  if(!object.shadow.map||entry.updated===-Infinity){object.shadow.needsUpdate=true;entry.updated=now;}
+  else if(now-entry.updated>(room.name===active?200:650)&&(!next||entry.updated<next.updated))next=entry;
+ }
+ if(next){next.object.shadow.needsUpdate=true;next.updated=now;}
+}
+function draw(now=performance.now()){if(!host||!renderer)return;const w=viewportWidth,h=viewportHeight;if(!w||!h)return;const desiredRatio=Math.min(window.devicePixelRatio||1,lastData.walk?Math.min(pixelScale,Math.max(.62,Math.sqrt(520000/(w*h)))):1.75);if(renderer.getPixelRatio()!==desiredRatio)renderer.setPixelRatio(desiredRatio);if(renderer.domElement.width!==Math.floor(w*desiredRatio)||renderer.domElement.height!==Math.floor(h*desiredRatio))renderer.setSize(w,h,false);
+ const aspect=w/h;
+ const interiorFov=T.MathUtils.radToDeg(2*Math.atan(Math.tan(T.MathUtils.degToRad(51))/aspect));
+ const fov=lastData.walk?(realisticProfile?T.MathUtils.clamp(interiorFov,44,60):65):39;
+ if(aspect!==camera.aspect||fov!==camera.fov){camera.aspect=aspect;camera.fov=fov;camera.updateProjectionMatrix();}
  if(lastData.walk&&walkPos){let rise=0;if(jumpStart){const t=(now-jumpStart)/800;if(t>=1)jumpStart=0;else rise=Math.sin(Math.PI*t)*(pose==='bed'?.28:.22);}camera.position.copy(walkPos);camera.position.y=(experience?.poseHeight(pose)??(pose==='sofa'?1.05:pose==='bed'?1.65:1.62))+rise;camera.lookAt(camera.position.x+Math.sin(walkYaw)*Math.cos(walkPitch),camera.position.y+Math.sin(walkPitch),camera.position.z-Math.cos(walkYaw)*Math.cos(walkPitch));}
- else {const fittedDistance=distance/Math.min(1,camera.aspect);camera.position.set(target.x+fittedDistance*Math.sin(phi)*Math.sin(theta),target.y+fittedDistance*Math.cos(phi),target.z+fittedDistance*Math.sin(phi)*Math.cos(theta));camera.lookAt(target);}let blend=1;if(poseTransition){if(!poseTransition.fitted){poseTransition.duration=Math.max(poseTransition.duration,poseTransition.from.distanceTo(camera.position)*1.875/1.6);poseTransition.fitted=true;}const t=Math.min(1,poseTransition.elapsed/poseTransition.duration);blend=t*t*t*(t*(t*6-15)+10);const destination=camera.position.clone(),rotation=camera.quaternion.clone();camera.position.lerpVectors(poseTransition.from,destination,blend);camera.quaternion.slerpQuaternions(poseTransition.rotation,rotation,blend);if(t===1)poseTransition=null;}experience?.afterCamera(camera,pose,{blend,transition:!!poseTransition});refreshInteriorShadows(now);const renderStart=performance.now();renderer.render(scene,camera);if(!sceneReady){sceneReady=true;callback('scene-ready');}qaRenderMs=performance.now()-renderStart;qaReadout(now);
+ else {const fittedDistance=distance/Math.min(1,camera.aspect);camera.position.set(target.x+fittedDistance*Math.sin(phi)*Math.sin(theta),target.y+fittedDistance*Math.cos(phi),target.z+fittedDistance*Math.sin(phi)*Math.cos(theta));camera.lookAt(target);}let blend=1;if(poseTransition){if(!poseTransition.fitted){poseTransition.duration=Math.max(poseTransition.duration,poseTransition.from.distanceTo(camera.position)*1.875/1.6);poseTransition.fitted=true;}const t=Math.min(1,poseTransition.elapsed/poseTransition.duration);blend=t*t*t*(t*(t*6-15)+10);const destination=camera.position.clone(),rotation=camera.quaternion.clone();camera.position.lerpVectors(poseTransition.from,destination,blend);camera.quaternion.slerpQuaternions(poseTransition.rotation,rotation,blend);if(t===1)poseTransition=null;}camera.updateMatrixWorld();
+ experience?.afterCamera(camera,pose,{blend,transition:!!poseTransition});
+ roomVisibility?.apply(experience?.activeRoom?.());
+ if(coat){
+  const full=coat.geometry.attributes.position.count;
+  const nearby=coat.getWorldPosition(coatPosition).distanceToSquared(camera.position)<1.25**2;
+  coat.geometry.setDrawRange(0,nearby?full:Math.floor(full/36)*9);
+ }
+ refreshInteriorShadows(now);reflectionFrame++;const renderStart=performance.now();renderer.render(scene,camera);if(!sceneReady){sceneReady=true;callback('scene-ready');}qaRenderMs=performance.now()-renderStart;qaReadout(now);
 }
 function schedule(){if(!frame)frame=requestAnimationFrame(tick);}
 function reset(){if(!model)return;if(lastData.walk){poseTransition=null;experience?.cancelMotion();setupWalking(true);schedule();return;}const bounds=new T.Box3().setFromObject(model),size=bounds.getSize(new T.Vector3());target=bounds.getCenter(new T.Vector3());distance=Math.max(size.x,size.z,4)*1.55;theta=.7;phi=.8;schedule();}
 function action(name){if(!lastData?.walk)return;if(name==='pause'){callback('pause');return;}if(paused)return;if(lastData.ufa&&(name==='bed'||name==='sofa'))name='lie-'+name;if(model.userData.connected&&name==='next-room'){callback('experience-state',{message:'Дверь открыта — пройдите через проём.'});return;}if(poseTransition&&!['stand','exit','next-room','light','mirror-curtain','divider'].includes(name))return;if(experience?.isBusy()&&['bed','sofa','jump'].includes(name))return;if(experience?.handles(name)){const result=experience.act(name,{pos:walkPos,pose,yaw:walkYaw});if(result?.camera){if(pose==='stand')standReturn={pos:walkPos.clone(),yaw:walkYaw,pitch:walkPitch};transitionPose();const c=result.camera;walkPos.set(c.x,c.y,c.z);walkYaw=c.yaw;walkPitch=c.pitch;pose=result.pose;keys.clear();jumpStart=0;}if(result?.lookAt)settleLook(result.lookAt);if(result?.stand)action('stand');schedule();return;}if(['light','next-room','exit','mirror-curtain','divider'].includes(name)){callback(name);return;}if(name==='stand'){experience?.cancelMotion();transitionPose(1.05);pose='stand';if(standReturn&&canStand(standReturn.pos.x,standReturn.pos.z)){walkPos.copy(standReturn.pos);walkYaw=standReturn.yaw;walkPitch=standReturn.pitch;}else walkPos=findSpawn(walkBounds,obstacles);standReturn=null;jumpStart=0;schedule();return;}if(name==='bed'||name==='sofa'){const ob=obstacles.find(o=>o.key===name&&(!model.userData.connected||model.userData.roomGroups.find(r=>r.name===experience.activeRoom())?.getObjectById(o.object.id)));if(!ob)return;transitionPose(.9);walkPos=ob.box.getCenter(new T.Vector3());walkPos.z+=(name==='bed'?.15:-.12);pose=name;walkYaw=ob.object.userData.seatYaw??(name==='bed'?Math.PI:0);walkPitch=-.12;callback('pose',name);schedule();return;}if(name==='jump'&&['lie-bed','lie-sofa','bathe','sit-table','sit-bench'].includes(pose)){callback('experience-state',{message:'Сначала встаньте.'});return;}if(name==='jump'&&!reducedMotion){jumpStart=performance.now();schedule();}if(name==='jump'&&reducedMotion)callback('motion-reduced');}
 function contextAction(){if(pose!=='stand'){action('stand');return;}const r=host.getBoundingClientRect();hit({clientX:r.left+r.width/2,clientY:r.top+r.height/2});}
-function hit(e){const rect=host.getBoundingClientRect(),pointer=new T.Vector2((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1),ray=new T.Raycaster();ray.setFromCamera(pointer,camera);const hits=ray.intersectObject(model,true);const picked=hits.find(h=>{let a=h.object;while(a){if(!a.visible||['body-connected-arm','door-gesture','held-cola','petting-hand','first-person-body'].includes(a.name))return false;a=a.parent;}return true;});if(!picked||lastData.walk&&picked.distance>1.6)return;let o=picked.object;while(o){if(o.userData.action){action(o.userData.action);return;}if(['sofa','bed'].includes(o.userData.furniture)){action(o.userData.furniture);return;}o=o.parent;}}
+function hit(e){const rect=host.getBoundingClientRect(),pointer=new T.Vector2((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1),ray=new T.Raycaster();ray.setFromCamera(pointer,camera);ray.layers.mask=camera.layers.mask;const hits=ray.intersectObject(model,true);const picked=hits.find(h=>{let a=h.object;while(a){if(!a.visible||['body-connected-arm','door-gesture','held-cola','petting-hand','first-person-body'].includes(a.name))return false;a=a.parent;}return true;});if(!picked||lastData.walk&&picked.distance>1.6)return;let o=picked.object;while(o){if(o.userData.action){action(o.userData.action);return;}if(['sofa','bed'].includes(o.userData.furniture)){action(o.userData.furniture);return;}o=o.parent;}}
 function mount(node,data,onAction){if(!node)return;callback=onAction||(()=>{});lastData=data;
  try{if(!T)throw Error('3D-библиотека не загрузилась');reducedMotion=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches||false;
-  if(!renderer){window.RectAreaLightUniformsLib?.init();renderer=new T.WebGLRenderer({antialias:true,alpha:false,powerPreference:'high-performance',preserveDrawingBuffer:true});renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.75));renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.1;scene=new T.Scene();camera=new T.PerspectiveCamera(39,1,.035,200);target=new T.Vector3();}
+  if(!renderer){window.RectAreaLightUniformsLib?.init();renderer=new T.WebGLRenderer({antialias:true,alpha:false,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.75));renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.1;scene=new T.Scene();camera=new T.PerspectiveCamera(39,1,.035,200);target=new T.Vector3();}
   host=node;node.replaceChildren(renderer.domElement);renderer.domElement.setAttribute('aria-label',data.walk?'Прогулка по комнате: WASD или стрелки — движение, перетаскивание — взгляд, L — свет, пробел — прыжок, E — действие, Escape — пауза.':'3D-квартира: перетаскивайте для вращения, колесо для приближения.');renderer.domElement.tabIndex=0;
-  observer?.disconnect();observer=new ResizeObserver(schedule);observer.observe(node);abort?.abort();abort=new AbortController();const opts={signal:abort.signal};let pointers=new Map(),prevPinch=0,down=null;
+  observer?.disconnect();
+  const resize=()=>{viewportWidth=node.clientWidth;viewportHeight=node.clientHeight;schedule();};
+  observer=new ResizeObserver(resize);observer.observe(node);resize();abort?.abort();abort=new AbortController();const opts={signal:abort.signal};let pointers=new Map(),prevPinch=0,down=null;
   node.addEventListener('pointerdown',e=>{if(e.button>0)return;renderer.domElement.focus({preventScroll:true});pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});down={x:e.clientX,y:e.clientY};node.setPointerCapture(e.pointerId);},opts);
   node.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;const old=pointers.get(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(lastData.walk){if(poseTransition)return;walkYaw+=(e.clientX-old.x)*.005;walkPitch=Math.max(-1.05,Math.min(1.05,walkPitch-(e.clientY-old.y)*.004));}else if(pointers.size===1){theta-=(e.clientX-old.x)*.009;phi=Math.max(.18,Math.min(1.4,phi+(e.clientY-old.y)*.007));}else{const p=[...pointers.values()],dist=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);if(prevPinch)distance=Math.max(2,Math.min(70,distance*prevPinch/dist));prevPinch=dist;}schedule();},opts);
   for(const name of ['pointerup','pointercancel','lostpointercapture'])node.addEventListener(name,e=>{if(name==='pointerup'&&lastData.walk&&down&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<5)hit(e);pointers.delete(e.pointerId);prevPinch=0;down=null;},opts);
@@ -222,13 +322,12 @@ function mount(node,data,onAction){if(!node)return;callback=onAction||(()=>{});l
 }
 let modelSignature='';
 function update(data){if(!scene)return;const signature=JSON.stringify(data);if(model&&signature===modelSignature){lastData=data;callback('scene-ready');schedule();return;}sceneReady=false;lastData=data;disposeModel();for(const o of [...scene.children]){scene.remove(o);o.dispose?.();o.shadow?.map?.dispose();}model=buildModel(data);if(data.ufa)window.ApartmentLayout?.apply(T,model);scene.add(model);
- // Mirrors share a 30 Hz reflection budget; the main view and movement remain full rate.
- model.traverse(m=>{if(!m.isReflector)return;const renderReflection=m.onBeforeRender;let previous=-Infinity;m.onBeforeRender=function(...args){const now=performance.now();if(now-previous<33)return;previous=now;const hidden=[];args[1].traverse(o=>{if(o.isReflector&&o!==m&&o.visible){hidden.push(o);o.visible=false;}});try{renderReflection.apply(this,args);}finally{hidden.forEach(o=>o.visible=true);}};});
  experience=model.userData.connected
   ?window.ConnectedApartment.experience(T,model,data,callback,reducedMotion)
   :window.ObitaExperience?.create(T,model,data,callback,reducedMotion)||null;
  if(data.ufa)window.ApartmentLayout?.apply(T,model);
  lightScene(data);
+ prepareWalkRendering();
  const key=String(data.ufa)+'|'+String(data.walk)+'|'+(model.userData.connected?'whole-apartment':data.focus)+'|'+data.rooms.map(r=>r.id).join(',');if(key!==focusKey)poseTransition=null;if(data.walk)setupWalking(key!==focusKey);else if(key!==focusKey)reset();focusKey=key;modelSignature=signature;schedule();}
 function lightScene(data){
  const day=data.light==='day',off=data.light==='off';
@@ -274,7 +373,7 @@ function lightScene(data){
   scene.add(daylight);
  }
 }
-function detach(){observer?.disconnect();abort?.abort();host=null;keys.clear();jumpStart=0;lastTime=0;if(frame){cancelAnimationFrame(frame);frame=0;}}
+function detach(){observer?.disconnect();abort?.abort();host=null;keys.clear();jumpStart=0;lastTime=0;frameBudget=budgetSamples=0;if(frame){cancelAnimationFrame(frame);frame=0;}}
 function zoom(f){distance=Math.max(2,Math.min(70,distance*f));schedule();}
 function setPaused(value){paused=!!value;keys.clear();lastTime=performance.now();schedule();}
 function move(direction,pressed){if(paused)return;if(!['forward','back','left','right'].includes(direction))return;pressed?keys.add(direction):keys.delete(direction);schedule();}

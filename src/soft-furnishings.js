@@ -34,16 +34,24 @@ function make(T){
   mesh(root,geometry(pos,uv,ind),mat,'sewn-cushion-cover');piping(root,rim,mat,firm?.0019:.0014);root.userData.softDimensions={a,b,c};return root;
  }
  function upholstery(a,b,c,mat,r=.05){
-  const root=new T.Group();root.name='padded-upholstery';r=Math.min(r,a*.45,b*.45,c*.45);const size=[a,b,c],pos=[],uv=[],ind=[];
+  const root=new T.Group();root.name='padded-upholstery';r=Math.min(r,a*.45,b*.45,c*.45);const size=[a,b,c],pos=[],uv=[],ind=[],walkIndex=[];
   function samples(half){const list=[];for(let j=0;j<=20;j++)list.push(-half+j*half/10);for(let i=0;i<=4;i++)list.push(-half+r*i/4);list.push(0);for(let i=4;i>=0;i--)list.push(half-r*i/4);return [...new Set(list)].sort((a,b)=>a-b);}
   for(let axis=0;axis<3;axis++)for(const sign of [-1,1]){const uAxis=(axis+1)%3,vAxis=(axis+2)%3,us=samples(size[uAxis]/2),vs=samples(size[vAxis]/2),start=pos.length/3;
    for(const v of vs)for(const u of us){const p=new T.Vector3();p.setComponent(axis,sign*size[axis]/2);p.setComponent(uAxis,u);p.setComponent(vAxis,v);const inner=p.clone();for(let q=0;q<3;q++)inner.setComponent(q,clamp(p.getComponent(q),-size[q]/2+r,size[q]/2-r));const n=p.clone().sub(inner).normalize();p.copy(inner).addScaledVector(n,r);const bulge=.0035*Math.sin(Math.PI*(u/size[uAxis]+.5))*Math.sin(Math.PI*(v/size[vAxis]+.5));const edge=Math.max(Math.abs(u/size[uAxis]*2),Math.abs(v/size[vAxis]*2)),crease=.0014*Math.exp(-Math.pow((edge-.80)/.17,2))*Math.sin(u*85+v*17+axis*2)*Math.exp(-Math.pow((v/size[vAxis]-.25)/.22,2));p.addScaledVector(n,bulge+crease);pos.push(...p.toArray());uv.push(u+size[uAxis]/2,v+size[vAxis]/2);}
    for(let j=0;j<vs.length-1;j++)for(let i=0;i<us.length-1;i++){const k=start+j*us.length+i;if(sign>0)ind.push(k,k+1,k+us.length,k+1,k+us.length+1,k+us.length);else ind.push(k,k+us.length,k+1,k+1,k+us.length,k+us.length+1);}
+   for(let j=0;j<vs.length-1;j+=2)for(let i=0;i<us.length-1;i+=2){
+    const top=start+j*us.length,bottom=start+Math.min(j+2,vs.length-1)*us.length,right=Math.min(i+2,us.length-1);
+    if(sign>0)walkIndex.push(top+i,top+right,bottom+i,top+right,bottom+right,bottom+i);
+    else walkIndex.push(top+i,bottom+i,top+right,top+right,bottom+i,bottom+right);
+   }
   }
-  const shell=geometry(pos,uv,ind),p=shell.attributes.position,n=shell.attributes.normal,sums=new Map(),key=i=>[p.getX(i),p.getY(i),p.getZ(i)].map(v=>Math.round(v*1e5)).join(',');for(let i=0;i<p.count;i++){const k=key(i),v=sums.get(k)||new T.Vector3();v.add(new T.Vector3().fromBufferAttribute(n,i));sums.set(k,v);}for(let i=0;i<p.count;i++){const v=sums.get(key(i)).normalize();n.setXYZ(i,v.x,v.y,v.z);}mesh(root,shell,mat,'tailored-fabric-shell');return root;
+  const shell=geometry(pos,uv,ind),p=shell.attributes.position,n=shell.attributes.normal,sums=new Map(),key=i=>[p.getX(i),p.getY(i),p.getZ(i)].map(v=>Math.round(v*1e5)).join(',');for(let i=0;i<p.count;i++){const k=key(i),v=sums.get(k)||new T.Vector3();v.add(new T.Vector3().fromBufferAttribute(n,i));sums.set(k,v);}for(let i=0;i<p.count;i++){const v=sums.get(key(i)).normalize();n.setXYZ(i,v.x,v.y,v.z);}
+  // Baked meshes replace their geometry, keeping the original lightmap topology.
+  shell.walkIndex=new T.Uint16BufferAttribute(walkIndex,1);
+  mesh(root,shell,mat,'tailored-fabric-shell');return root;
  }
  function curtain({width,drop=2.58,top=2.65,center=0,z=0,phase=0,folds=Math.max(4,Math.round(width/.25)),material}){
-  const root=new T.Group();root.name='tailored-curtain';const nx=Math.max(72,folds*16),ny=52,pos=[],uv=[],ind=[];
+  const root=new T.Group();root.name='tailored-curtain';const nx=Math.max(60,folds*12),ny=24,pos=[],uv=[],ind=[];
   // Fullness is stored in the cloth's UVs; opening gathers it instead of stretching its weave.
   function at(u,v,currentWidth,currentCenter){
    const edge=Math.sin(Math.PI*u),gather=folds*u+.065*Math.sin(u*6.28+phase)*edge;
