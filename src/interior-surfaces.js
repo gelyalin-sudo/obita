@@ -76,9 +76,18 @@ function ceilingLight(T,parent,{x=0,y=2.21,z=0,power=2,color='#ffe4c1',quality='
  const light=new T.SpotLight(color,power,6.5,1.15,.8,2);light.name=name;light.position.set(x,y,z);light.target.position.set(x,.05,z);light.castShadow=true;light.shadow.mapSize.set(quality==='low'?512:1024,quality==='low'?512:1024);light.shadow.bias=-.00035;light.shadow.normalBias=.012;light.shadow.radius=3;light.shadow.camera.near=.08;light.shadow.camera.far=6.5;parent.add(light,light.target);return light;
 }
 function area(T,parent,color,power,w,h,x,y,z,tx,ty,tz,name){if(!window.RectAreaLightUniformsLib)return null;const light=new T.RectAreaLight(color,power,w,h);light.name=name;light.position.set(x,y,z);light.lookAt(tx,ty,tz);parent.add(light);return light;}
+function accentStrip(T,parent,{name,position,size,beam,aim,power,color='#ffdbab'}){
+ const diffuser=new T.Mesh(new T.BoxGeometry(...size),new T.MeshStandardMaterial({
+  color:'#e8dfcf',emissive:color,emissiveIntensity:power?Math.min(2.2,power*.65):0,roughness:.65,
+ }));
+ diffuser.name=name;
+ diffuser.position.set(...position);
+ parent.add(diffuser);
+ if(power)area(T,parent,color,power,...beam,...position,...aim,name+'-light');
+}
 function cove(T,parent,w,d,power){
  // A ceiling-facing source gives the cornice a broad pool of reflected-looking light.
  area(T,parent,'#ffdfb3',power*.22,w-.3,d-.3,0,2.53,0,0,2.72,0,'cove-ceiling-wash');
 }
-window.InteriorSurfaces={material,uv,patchUV,contacts,ceilingLight,area,cove,maps};
+window.InteriorSurfaces={material,uv,patchUV,contacts,ceilingLight,area,accentStrip,cove,maps};
 })();

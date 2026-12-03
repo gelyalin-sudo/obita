@@ -2,6 +2,7 @@
 (function(){'use strict';
 const state={windowOpen:false,curtainsClosed:false,fridgeOpen:false,cola:'shelf',colaOpen:false,colaRemaining:1,storageOpen:false,drawerOpen:false,water:0,tap:false,draining:false,catFollowing:true,catRoom:'space-ufa-0',catPosition:null,catYaw:0,catGoal:null,catMotion:null,catJump:null,sound:false};
 let audioContext,handMotion=null,bodyBlendState={room:null,alpha:0};
+const fridgeMotion={progress:0,target:0,reserved:null};
 function tone(kind){if(!state.sound)return;try{const A=window.AudioContext||window.webkitAudioContext;if(!A)return;audioContext??=new A();audioContext.resume();const o=audioContext.createOscillator(),g=audioContext.createGain(),t=audioContext.currentTime;o.type=kind==='pet'?'sine':'triangle';o.frequency.setValueAtTime(kind==='pet'?45:kind==='drink'?220:620,t);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(kind==='pet'?.08:.018,t+.06);g.gain.exponentialRampToValueAtTime(.0001,t+(kind==='pet'?1.2:.3));o.connect(g);g.connect(audioContext.destination);o.start(t);o.stop(t+1.3);}catch{}}
 function snapshot(){return {...state,interaction:handMotion?.kind||null,catPosition:state.catPosition?{...state.catPosition}:null};}
 function create(T,model,data,callback,reduced=false){
@@ -26,7 +27,9 @@ function create(T,model,data,callback,reduced=false){
  let lastViewer=null,restViewer=null,tableCan=null;let lastView=null,lastDelta=0,bodyAlpha=bodyBlendState.room===room.name?bodyBlendState.alpha:0;const bodyMaterialClones=new Map();const smooth=v=>{const t=Math.max(0,Math.min(1,v));return t*t*t*(t*(t*6-15)+10);};
  let bubbles=[];
  let windowHinge,curtains=[],fridgeDoor,fridgeLight,stockCola,water,stream,duck,duckBase,avatar,cat,catLegs=[],catHead,catTail,catBody,petHand;
- let winT=state.windowOpen?1:0,curtainT=state.curtainsClosed?1:0,fridgeT=state.fridgeOpen?1:0,petUntil=0,drinkUntil=0,duckUntil=0,jump=null,clock=0,lastProgress=-1,dead=false,bodyPose='stand',route=[],routeAt=0,repath=0,catSpeed=state.catMotion?.speed||0,lastCatGoal=null;
+ let winT=state.windowOpen?1:0,curtainT=state.curtainsClosed?1:0,fridgeT=fridgeMotion.progress,petUntil=0,drinkUntil=0,duckUntil=0,jump=null,clock=0,lastProgress=-1,dead=false,bodyPose='stand',route=[],routeAt=0,repath=0,catSpeed=state.catMotion?.speed||0,lastCatGoal=null;
+ const fridgeAngle=1.35,fridgeHandle=new T.Vector3(-.08,1.24,-.60);
+ let fridgeTarget=fridgeMotion.target;
  const lightBases=[];room.traverse(o=>{if(o.isLight)lightBases.push([o,o.intensity]);});
  if(type==='living'&&room.userData.realisticBedroom){
   windowHinge=group('opening-window');windowHinge.position.set(-1.18,1.645,B+.045);windowHinge.userData.action='window';
@@ -50,7 +53,17 @@ function create(T,model,data,callback,reduced=false){
   fridgeDoor=group('fridge-door');fridgeDoor.position.set(x-.325,0,z+.34);fridgeDoor.userData.action='fridge';fridgeDoor.userData.furniture='fridge-door';fridgeDoor.userData.dynamicCollision=true;
   rounded(fridgeDoor,0,1.05,-.34,.07,2.10,.70,white,.017);for(const zz of [-.652,-.028])box(fridgeDoor,.038,1.05,zz,.007,1.98,.012,mat('#a9aaa2'));for(const yy of [.06,2.04])box(fridgeDoor,.038,yy,-.34,.007,.012,.63,mat('#a9aaa2'));pipeDetail(fridgeDoor,[[-.045,1.06,-.60],[-.085,1.09,-.60],[-.085,1.46,-.60],[-.045,1.49,-.60]],.012,silver);box(fridgeDoor,-.036,.64,-.34,.003,.006,.66,mat('#8b8d87'));
   for(const yy of [.35,.85,1.4]){rounded(fridgeDoor,.075,yy,-.34,.13,.025,.57,liner,.006);const bin=new T.MeshPhysicalMaterial({color:'#dbe6df',transparent:true,opacity:.42,roughness:.2,depthWrite:false});rounded(fridgeDoor,.137,yy+.045,-.34,.012,.09,.57,bin,.004);for(const zz of [-.615,-.065])rounded(fridgeDoor,.075,yy+.045,zz,.13,.09,.014,bin,.004);for(let i=0;i<3;i++)cyl(fridgeDoor,.085,yy+.12,-.54+i*.18,.035,.18,mat(['#d7a779','#b7c794','#ebd6b5'][i]));}
-  fridgeLight=new T.PointLight('#e4f5ff',.7,2.3,2);fridgeLight.position.set(x-.10,1.90,z);root.add(fridgeLight);
+  fridgeDoor.rotation.y=fridgeT*fridgeAngle;
+  room.updateWorldMatrix(true,false);
+  const worldToRoom=room.matrixWorld.clone().invert(),localPoint=new T.Vector3();
+  fridgeDoor.userData.blocksWalk=(x,z,r)=>{
+   localPoint.set(x,0,z).applyMatrix4(worldToRoom);
+   // Reserve the swing for the cat as soon as the hand reaches for the handle.
+   if(r>=.18&&fridgeMotion.reserved!==null&&Math.hypot(localPoint.x-fridgeDoor.position.x,localPoint.z-fridgeDoor.position.z)<.71+r+.025)
+    return fridgeSweep(localPoint,r+.025,fridgeT,fridgeMotion.reserved);
+   return fridgeCollision(localPoint,r,fridgeT);
+  };
+  fridgeLight=new T.PointLight('#e4f5ff',fridgeT*.7,2.3,2);fridgeLight.position.set(x-.10,1.90,z);root.add(fridgeLight);
  }
  if(type==='bath'&&room.getObjectByName('tub')){
   const z=B+.39;water=mesh(root,waterSurface(w-.40,.47),new T.MeshPhysicalMaterial({color:'#8fbbc0',transparent:true,opacity:.7,roughness:.1,metalness:.1,clearcoat:1,side:T.DoubleSide}),0,.15,z);water.rotation.x=-Math.PI/2;water.name='bath-water';water.userData.action='bathe';
@@ -72,8 +85,65 @@ function create(T,model,data,callback,reduced=false){
  function makeCat(){if(characterFactory){detailedCat=characterFactory.cat(root);catBody=detailedCat.body;catHead=detailedCat.head;catTail=detailedCat.tail;catLegs=detailedCat.legs;return detailedCat.group;}const g=group('cat');g.userData.action='pet-cat';catBody=ell(g,0,.20,0,.145,.16,.25,fur);catHead=group('cat-head',g);catHead.position.set(0,.32,-.23);ell(catHead,0,0,0,.105,.095,.095,fur);const earMat=mat('#b88e89');for(const sign of [-1,1]){const ear=mesh(catHead,new T.ConeGeometry(.045,.11,3),fur,sign*.067,.095,-.005);ear.rotation.z=sign*-.2;const inner=mesh(catHead,new T.ConeGeometry(.025,.07,3),earMat,sign*.067,.095,-.021);inner.rotation.z=sign*-.2;ell(catHead,sign*.041,.014,-.083,.018,.021,.009,mat('#a6b583'));ell(catHead,sign*.041,.014,-.092,.004,.015,.003,mat('#282e27'));ell(catHead,sign*.025,-.03,-.085,.03,.025,.025,white);for(let i=0;i<3;i++){const pts=[new T.Vector3(sign*.025,-.025,-.105),new T.Vector3(sign*.16,-.02+i*.012,-.11)];const geo=new T.BufferGeometry().setFromPoints(pts);catHead.add(new T.Line(geo,new T.LineBasicMaterial({color:'#e4dfd6'})));}}ell(catHead,0,-.022,-.113,.012,.008,.008,mat('#b37f80'));for(const xx of [-.085,.085])for(const zz of [-.15,.17]){const leg=group('cat-leg',g);leg.position.set(xx,.17,zz);ell(leg,0,-.07,0,.038,.095,.042,fur);ell(leg,0,-.14,-.025,.046,.027,.055,white);catLegs.push(leg);}catTail=group('cat-tail',g);catTail.position.set(0,.22,.20);const curve=new T.CatmullRomCurve3([new T.Vector3(0,0,0),new T.Vector3(.13,.03,.16),new T.Vector3(.21,.14,.22),new T.Vector3(.19,.23,.16)]);mesh(catTail,new T.TubeGeometry(curve,24,.026,8,false),fur);const collar=mesh(g,new T.TorusGeometry(.095,.012,8,24),mat('#61785e'),0,.29,-.19);collar.rotation.x=Math.PI/2;ell(g,0,.22,-.23,.018,.02,.008,silver);return g;}
  const catHere=data.connected?data.catOwner:state.catFollowing||state.catRoom===room.name;
  if(catHere){cat=makeCat();if(data.connected&&state.catPosition){cat.position.copy(state.catPosition);}else if(state.catFollowing){if(state.catRoom===room.name&&state.catPosition)cat.position.copy(state.catPosition);else{const spawn=room.userData.preferredSpawn;cat.position.set(spawn?.x||0,.02,(spawn?.z||0)-.35);}state.catRoom=room.name;}else if(state.catPosition)cat.position.copy(state.catPosition);else cat.position.set(-.65,.73,B+1.14);cat.rotation.y=state.catYaw||0;detailedCat?.restore?.(state.catMotion);if(state.catJump)jump={from:new T.Vector3().copy(state.catJump.from),to:new T.Vector3().copy(state.catJump.to),start:clock-state.catJump.elapsed,up:state.catJump.up};}
- function obstacleBoxes(){model.updateMatrixWorld(true);const out=[];room.traverse(o=>{if(o.userData.furniture&&!['rug','divider','mirror'].includes(o.userData.furniture))out.push(new T.Box3().setFromObject(o));});return out;}
+ function obstacleBoxes(skip){model.updateMatrixWorld(true);const out=[];room.traverse(o=>{if(o!==skip&&o.userData.furniture&&!['rug','divider','mirror'].includes(o.userData.furniture))out.push(new T.Box3().setFromObject(o));});return out;}
  function free(x,z,blocks,radius=.19){return x>bounds.minX+.03&&x<bounds.maxX-.03&&z>bounds.minZ+.03&&z<bounds.maxZ-.03&&!blocks.some(b=>x>b.min.x-radius&&x<b.max.x+radius&&z>b.min.z-radius&&z<b.max.z+radius);}
+ function fridgeCollision(point,radius,progress){
+  const angle=progress*fridgeAngle,c=Math.cos(angle),s=Math.sin(angle);
+  const dx=point.x-fridgeDoor.position.x,dz=point.z-fridgeDoor.position.z;
+  const x=c*dx-s*dz,z=s*dx+c*dz;
+  const overlaps=(x0,x1,z0,z1)=>Math.hypot(Math.max(x0-x,0,x-x1),Math.max(z0-z,0,z-z1))<radius;
+  return overlaps(-.036,.044,-.69,.01)||overlaps(.044,.146,-.63,-.05)||overlaps(-.10,-.036,-.618,-.582);
+ }
+ function fridgeSweep(point,radius,from,to){
+  for(let i=0;i<=24;i++)if(fridgeCollision(point,radius,from+(to-from)*i/24))return true;
+  return false;
+ }
+ function catByFridge(){
+  const position=state.catPosition;
+  if(data.connected&&position&&position.y<.2)return room.worldToLocal(new T.Vector3().copy(position));
+  return !data.connected&&cat?.position.y<.2?cat.position:null;
+ }
+ function fridgeStandingSpot(from,handle,to){
+  if(!fridgeSweep(from,.13,fridgeT,to))return from;
+  const nav=data.navigation,blocks=nav?null:obstacleBoxes(fridgeDoor);
+  const candidate=from.clone(),pathPoint=from.clone(),world=new T.Vector3();
+  for(let radius=.08;radius<=.441;radius+=.04){
+   for(let i=0;i<24;i++){
+    const angle=i*Math.PI/12;
+    candidate.set(from.x+Math.cos(angle)*radius,from.y,from.z+Math.sin(angle)*radius);
+    if(Math.hypot(candidate.x-handle.x,candidate.z-handle.z)>1.15||fridgeSweep(candidate,.15,fridgeT,to))continue;
+    const steps=Math.ceil(radius/.035);
+    let clear=true;
+    for(let step=1;step<=steps&&clear;step++){
+     pathPoint.lerpVectors(from,candidate,step/steps);
+     if(nav){room.localToWorld(world.copy(pathPoint));clear=nav.roomAt(world.x,world.z)===room.name&&nav.free(world.x,world.z,.13);}
+     else clear=free(pathPoint.x,pathPoint.z,blocks,.13)&&!fridgeCollision(pathPoint,.13,fridgeT);
+    }
+    if(clear)return candidate;
+   }
+  }
+  return null;
+ }
+ function moveFridge(dt,viewer){
+  if(!fridgeDoor||fridgeT===fridgeTarget)return false;
+  const next=ease(fridgeT,fridgeTarget,dt);
+  if(next===fridgeT)return true;
+  const catPoint=catByFridge();
+  if(fridgeSweep(viewer.pos,.13,fridgeT,next)||catPoint&&fridgeSweep(catPoint,.20,fridgeT,next)){
+   fridgeTarget=fridgeMotion.target=fridgeT;
+   fridgeMotion.reserved=null;
+   emit('Дверца остановилась. Освободите место и нажмите на ручку ещё раз.');
+   return false;
+  }
+  fridgeT=fridgeMotion.progress=next;
+  fridgeDoor.rotation.y=fridgeT*fridgeAngle;
+  fridgeLight.intensity=fridgeT*.7;
+  if(fridgeT!==fridgeTarget)return true;
+  fridgeMotion.reserved=null;
+  state.fridgeOpen=fridgeT===1;
+  emit(state.fridgeOpen?'Холодильник открыт.':'Холодильник закрыт.');
+  return false;
+ }
  function pathTo(from,to){if(data.connected&&data.navigation)return data.navigation.path(from,to,.18);const blocks=obstacleBoxes(),step=.16,nx=Math.floor((bounds.maxX-bounds.minX)/step)+1,nz=Math.floor((bounds.maxZ-bounds.minZ)/step)+1,nodes=[];for(let iz=0;iz<nz;iz++)for(let ix=0;ix<nx;ix++){const x=bounds.minX+ix*step,z=bounds.minZ+iz*step;nodes.push({x,z,ok:free(x,z,blocks),ix,iz});}let start=-1,end=-1,ds=Infinity,de=Infinity;nodes.forEach((n,i)=>{if(!n.ok)return;const a=Math.hypot(n.x-from.x,n.z-from.z),b=Math.hypot(n.x-to.x,n.z-to.z);if(a<ds){ds=a;start=i;}if(b<de){de=b;end=i;}});if(start<0||end<0)return[];const queue=[start],prev=new Map([[start,-1]]);for(let q=0;q<queue.length;q++){const i=queue[q],n=nodes[i];if(i===end)break;for(const [dx,dz]of [[1,0],[-1,0],[0,1],[0,-1]]){const xx=n.ix+dx,zz=n.iz+dz,j=zz*nx+xx;if(xx<0||zz<0||xx>=nx||zz>=nz||!nodes[j].ok||prev.has(j))continue;prev.set(j,i);queue.push(j);}}if(!prev.has(end))return[];const result=[];for(let i=end;i>=0;i=prev.get(i))result.push({x:nodes[i].x,z:nodes[i].z});return result.reverse();}
  function emit(message){callback('experience-state',{...snapshot(),message});}
  function feetPose(name){if(name.startsWith('sit-'))return null;detailedBody?.setSeated?.(false);const b=room.getObjectByName(name==='lie-bed'?'bed':name==='lie-sofa'?'sofa':'tub');if(!b)return null;let x,y,z,yaw;
@@ -88,11 +158,11 @@ function create(T,model,data,callback,reduced=false){
  function advanceHand(dt){if(!handMotion)return;const m=handMotion;m.elapsed=Math.min(m.duration,m.elapsed+dt);const t=m.duration?m.elapsed/m.duration:1;
   if(['take','pick'].includes(m.kind)&&t>=.46&&!m.gripped){m.gripped=true;state.cola='held';if(stockCola)stockCola.visible=false;if(tableCan)tableCan.visible=false;emit('Взяли банку. Подносим ближе.');}
   if(['return','place'].includes(m.kind)&&t>=.64&&m.gripped){m.gripped=false;state.cola=m.kind==='place'?'table':'shelf';if(stockCola)stockCola.visible=state.cola==='shelf';if(tableCan)tableCan.visible=state.cola==='table';emit(m.kind==='place'?'Банка на столе. Убираем руку.':'Банка на полке. Убираем руку.');}
-  if(m.kind==='touch'&&t>=.42&&!m.committed){m.committed=true;state[m.key]=m.value;}if(m.kind==='open'&&t>=.54&&!m.committed){m.committed=true;state.colaOpen=true;tone('open');emit('Банка открыта.');}if(m.kind==='drink'&&t>=.58&&!m.committed){m.committed=true;state.colaRemaining=Math.max(0,state.colaRemaining-.25);}
+  if(m.kind==='touch'&&t>=.42&&!m.committed){m.committed=true;if(m.key==='fridgeOpen')fridgeTarget=fridgeMotion.target=Number(m.value);else state[m.key]=m.value;}if(m.kind==='open'&&t>=.54&&!m.committed){m.committed=true;state.colaOpen=true;tone('open');emit('Банка открыта.');}if(m.kind==='drink'&&t>=.58&&!m.committed){m.committed=true;state.colaRemaining=Math.max(0,state.colaRemaining-.25);}
   if(m.kind==='pet')petUntil=clock+.12;
-  if(t===1){const kind=m.kind;handMotion=null;petUntil=0;if(kind==='take'&&!state.colaOpen){startHand('open',lastViewer);emit('Поднимаем язычок и открываем банку.');return;}emit(kind==='pet'?'Кот поглажен.':kind==='take'?'Банка в руке.':kind==='return'?'Банка возвращена.':kind==='drink'?'Глоток сделан.':'Действие завершено.');}
+  if(t===1){const kind=m.kind;handMotion=null;petUntil=0;if(m.key==='fridgeOpen'){emit();return;}if(kind==='take'&&!state.colaOpen){startHand('open',lastViewer);emit('Поднимаем язычок и открываем банку.');return;}emit(kind==='pet'?'Кот поглажен.':kind==='take'?'Банка в руке.':kind==='return'?'Банка возвращена.':kind==='drink'?'Глоток сделан.':'Действие завершено.');}
  }
- function cancelMotion(){if(!handMotion)return;const old=handMotion;handMotion={kind:['pet','touch','open'].includes(old.kind)?'cancel-pet':'cancel',room:room.name,elapsed:0,duration:reduced?0:.5,from:(['pet','touch','open'].includes(old.kind)?petHand:held).position.clone(),rotation:(['pet','touch','open'].includes(old.kind)?petHand:held).quaternion.clone(),gripped:state.cola==='held'};if(reduced)advanceHand(0);}
+ function cancelMotion(){if(!handMotion)return;const old=handMotion;if(old.key==='fridgeOpen'&&!old.committed)fridgeMotion.reserved=null;handMotion={kind:['pet','touch','open'].includes(old.kind)?'cancel-pet':'cancel',room:room.name,elapsed:0,duration:reduced?0:.5,from:(['pet','touch','open'].includes(old.kind)?petHand:held).position.clone(),rotation:(['pet','touch','open'].includes(old.kind)?petHand:held).quaternion.clone(),gripped:state.cola==='held'};if(reduced)advanceHand(0);}
  const handles=new Set(['lie-bed','lie-sofa','window','window-curtains','fridge','take-cola','return-cola','drink-cola','open-cola','place-cola','pick-cola','sit-table','sit-bench','storage','drawer','tap','drain','bathe','duck','pet-cat','cat-follow','cat-bed','sound']);
  function act(name,viewer){if(!handles.has(name))return null;if(handMotion&&!['sound'].includes(name)){emit('Заканчиваем текущий жест.');return{};}if(state.cola==='held'&&['pet-cat','window','window-curtains','storage','drawer','tap','bathe'].includes(name)){emit('Сначала поставьте банку на стол или верните в холодильник.');return{};}tone(name==='pet-cat'?'pet':name==='drink-cola'?'drink':'click');
   if(name==='sit-table'||name==='sit-bench'){const support=room.getObjectByName(name==='sit-table'?'table':'bench');if(!support){emit('Место для сидения недоступно.');return{};}const b=new T.Box3().setFromObject(support),center=room.worldToLocal(b.getCenter(new T.Vector3()));const x=name==='sit-table'?L+.40:center.x,z=name==='sit-table'?.50:center.z,yaw=name==='sit-table'?0:-Math.PI/2;if(Math.hypot(viewer.pos.x-x,viewer.pos.z-z)>1.25){emit('Подойдите ближе к сиденью.');return{};}avatar.position.set(x,.66,z);avatar.rotation.y=-yaw;detailedBody?.setSeated?.(true);detailedBody?.setBath(false);bodyPose=name;emit('Вы сидите. Осмотритесь; «Встать» вернёт вас в проход.');return {pose:name,camera:{x,y:1.12,z,yaw,pitch:-.12}};}
@@ -100,7 +170,22 @@ function create(T,model,data,callback,reduced=false){
   if(name==='lie-bed'||name==='lie-sofa'){const support=room.getObjectByName(name==='lie-bed'?'bed':'sofa');if(support){const b=new T.Box3().setFromObject(support),v=room.localToWorld(viewer.pos.clone()),q=b.clampPoint(v,new T.Vector3());if(Math.hypot(v.x-q.x,v.z-q.z)>.85){emit('Подойдите ближе к '+(name==='lie-bed'?'кровати.':'дивану.'));return{};}}const result=feetPose(name);emit(result?'Устраиваемся поудобнее. «Встать» возвращает в проход.':'Этот предмет выключен в настройках.');return result||{};}
   if(name==='window'&&windowHinge){if(!state.windowOpen&&(state.curtainsClosed||curtainT>.04)){emit('Сначала раздвиньте оконные шторы.');return{};}const target=room.worldToLocal(new T.Box3().setFromObject(windowHinge).getCenter(new T.Vector3()));target.y=1.35;if(touchControl('windowOpen',!state.windowOpen,target,viewer)){emit('Тянемся к оконной ручке.');return{lookAt:target};}}
   if(name==='window-curtains'&&curtains.length){if(!state.curtainsClosed&&(state.windowOpen||winT>.04)){emit('Сначала закройте окно, чтобы створка не задевала штору.');return{};}state.curtainsClosed=!state.curtainsClosed;emit(state.curtainsClosed?'Задвигаем оконные шторы.':'Открываем оконные шторы.');}
-  if(name==='fridge'&&fridgeDoor){const target=room.worldToLocal(fridgeDoor.localToWorld(new T.Vector3(-.08,1.24,-.60)));if(touchControl('fridgeOpen',!state.fridgeOpen,target,viewer)){emit('Берёмся за ручку холодильника.');return{lookAt:target};}}
+  if(name==='fridge'&&fridgeDoor){
+   if(viewer.pose!=='stand'){emit('Встаньте и подойдите к холодильнику.');return{};}
+   if(fridgeT!==fridgeTarget){emit('Подождите, пока дверца закончит движение.');return{};}
+   const handle=room.worldToLocal(fridgeDoor.localToWorld(fridgeHandle.clone()));
+   if(Math.hypot(handle.x-viewer.pos.x,handle.z-viewer.pos.z)>1.15){emit('Подойдите ближе к ручке холодильника.');return{};}
+   const open=!state.fridgeOpen,to=Number(open),catPoint=catByFridge();
+   if(catPoint&&fridgeSweep(catPoint,.20,fridgeT,to)){emit('Кот у дверцы. Отойдите в сторону, чтобы он прошёл за вами.');return{};}
+   const stepTo=fridgeStandingSpot(viewer.pos,handle,to);
+   if(!stepTo){emit('Отойдите немного вбок, чтобы освободить место для дверцы.');return{};}
+   if(touchControl('fridgeOpen',open,handle,viewer)){
+    fridgeMotion.reserved=to;
+    emit(stepTo!==viewer.pos?'Делаем шаг в сторону, чтобы освободить дверцу.':open?'Открываем холодильник.':'Закрываем холодильник.');
+    return {lookAt:handle,stepTo:stepTo===viewer.pos?null:stepTo};
+   }
+   return{};
+  }
   if(name==='take-cola'||name==='return-cola'){if(!fridgeDoor||!state.fridgeOpen){emit('Сначала откройте холодильник.');return{};}if(fridgeT<.9){emit('Подождите, пока дверца откроется.');return{};}const shelf=room.worldToLocal(stockCola.getWorldPosition(new T.Vector3()));if(Math.hypot(viewer.pos.x-shelf.x,viewer.pos.z-shelf.z)>1.05){emit('Подойдите ближе к холодильнику.');return{};}if(name==='take-cola'&&state.cola==='shelf'){startHand('take',viewer);emit('Тянемся к банке на полке.');return {lookAt:shelf};}if(name==='return-cola'&&state.cola==='held'){startHand('return',viewer);emit('Возвращаем банку на полку.');return {lookAt:shelf};}}
   if(name==='open-cola'&&state.cola==='held'&&!state.colaOpen){startHand('open',viewer);return{};}
   if(name==='place-cola'||name==='pick-cola'){if(!tableCan){emit('Это действие доступно у обеденного стола.');return{};}const target=tableCan.position;if(Math.hypot(viewer.pos.x-target.x,viewer.pos.z-target.z)>1.2){emit('Подойдите к столу.');return{};}if(name==='place-cola'&&state.cola==='held')startHand('place',viewer);if(name==='pick-cola'&&state.cola==='table')startHand('pick',viewer);return{};}
@@ -120,11 +205,12 @@ function create(T,model,data,callback,reduced=false){
  function tick(dt,now,viewer){if(dead)return false;lastViewer=viewer;if(cat&&!state.catFollowing&&restViewer&&viewer.pose==='stand'&&viewer.pos.distanceTo(restViewer)>.45){state.catFollowing=true;state.catGoal=null;restViewer=null;route=[];repath=0;if(cat.position.y>.15&&!jump){const landing=pathTo(cat.position,viewer.pos)[0];if(landing)jump={from:cat.position.clone(),to:new T.Vector3(landing.x,.006,landing.z),start:clock,up:false};}}lastDelta=dt;clock+=dt;if(!data.connected||handMotion?.room===room.name)advanceHand(dt);let busy=!!handMotion;
   for(const g of [stockCola,tableCan,heldCan])g?.userData.setOpened?.(state.colaOpen?1:handMotion?.kind==='open'?smooth(Math.max(0,(handMotion.elapsed/handMotion.duration-.25)/.35)):0);if(tableCan)tableCan.visible=state.cola==='table';
   for(const [name,key]of [['storage-leaf','storageOpen'],['storage-drawer','drawerOpen']]){const part=room.getObjectByName(name);if(!part)continue;const target=state[key]?1:0;const old=part.userData.openT||0;let t=ease(old,target,dt);if(name==='storage-leaf')part.rotation.y=-t*1.40;else part.position.x=part.userData.closedX-t*.32;part.updateWorldMatrix(true,true);const box=new T.Box3().setFromObject(part),v=room.localToWorld(viewer.pos.clone());const near=(x,z,r)=>x>box.min.x-r&&x<box.max.x+r&&z>box.min.z-r&&z<box.max.z+r;const cp=state.catPosition;if(near(v.x,v.z,.16)||cp&&near(cp.x,cp.z,.20)){t=old;state[key]=old>.5;if(name==='storage-leaf')part.rotation.y=-old*1.40;else part.position.x=part.userData.closedX-old*.32;}part.userData.openT=t;busy=busy||Math.abs(t-target)>.001;}
-  const old=[winT,curtainT,fridgeT];winT=ease(winT,state.windowOpen?1:0,dt);curtainT=ease(curtainT,state.curtainsClosed?1:0,dt);fridgeT=ease(fridgeT,state.fridgeOpen?1:0,dt);busy=busy||old.some((v,i)=>v!==[winT,curtainT,fridgeT][i])||Math.abs(winT-(state.windowOpen?1:0))>.001||Math.abs(curtainT-(state.curtainsClosed?1:0))>.001||Math.abs(fridgeT-(state.fridgeOpen?1:0))>.001;
+  const oldWinT=winT,oldCurtainT=curtainT;winT=ease(winT,state.windowOpen?1:0,dt);curtainT=ease(curtainT,state.curtainsClosed?1:0,dt);
+  busy=busy||winT!==oldWinT||curtainT!==oldCurtainT||Math.abs(winT-(state.windowOpen?1:0))>.001||Math.abs(curtainT-(state.curtainsClosed?1:0))>.001;
   if(windowHinge)windowHinge.rotation.y=-winT*1.04;
   curtains.forEach((g,i)=>{if(g.userData.setCurtain)g.userData.setCurtain(curtainT);else{g.scale.x=.26+.74*curtainT;g.position.x=(i===0?-1:1)*1.11*(1-curtainT);}});
   if(type==='living')for(const [l,power]of lightBases)if(l.isDirectionalLight||l.isRectAreaLight&&l.position.z<B+.3||l.isHemisphereLight)l.intensity=power*(1-curtainT*.72);
-  if(fridgeDoor){fridgeDoor.rotation.y=fridgeT*1.35;if(Math.abs(fridgeT-old[2])>.00001){fridgeDoor.updateWorldMatrix(true,true);const b=new T.Box3().setFromObject(fridgeDoor),v=room.localToWorld(viewer.pos.clone()),cp=state.catPosition,inside=(x,z,r)=>x>b.min.x-r&&x<b.max.x+r&&z>b.min.z-r&&z<b.max.z+r;if(inside(v.x,v.z,.13)||cp&&inside(cp.x,cp.z,.20)){fridgeT=old[2];fridgeDoor.rotation.y=fridgeT*1.35;state.fridgeOpen=fridgeT>.5;if(!fridgeDoor.userData.blocked){emit('Освободите место перед дверцей холодильника.');fridgeDoor.userData.blocked=true;}}else fridgeDoor.userData.blocked=false;}}if(fridgeLight)fridgeLight.intensity=fridgeT*.7;
+  busy=moveFridge(dt,viewer)||busy;
   if(state.tap&&(!data.connected||data.globalTick)){state.water=Math.min(1,state.water+dt/15);busy=true;if(state.water>=1){state.tap=false;emit('Ванна наполнена, кран закрыт.');}}
   if(state.draining&&(!data.connected||data.globalTick)){state.water=Math.max(0,state.water-dt/8);busy=true;if(state.water===0){state.draining=false;emit('Вода слита.');}}
   if(water){water.visible=state.water>.01;water.position.y=.17+state.water*.33;const fillScale=.86+.14*state.water;water.scale.set(fillScale,fillScale,1);for(const b of bubbles){b.visible=state.water>.3;b.position.y=water.position.y+.01;}if(!reduced&&state.water>.01){const v=water.geometry.attributes.position;for(let i=0;i<v.count;i++)v.setZ(i,Math.sin(v.getX(i)*19+clock*2.5)*.0015+Math.cos(v.getY(i)*27-clock*1.8)*.0015);v.needsUpdate=true;water.geometry.computeVertexNormals();}stream.visible=state.tap;stream.scale.x=reduced?1:1+Math.sin(clock*17)*.1;duck.position.set(duckBase.x+(reduced?0:Math.sin(clock*.7)*.025),state.water>.01?water.position.y+.023:.19,duckBase.z);duck.rotation.z=reduced?0:Math.sin(clock*2)*(clock<duckUntil?.18:.025);duck.rotation.y=reduced?0:Math.sin(clock*.35)*.16;const pct=Math.round(state.water*100);if(pct!==lastProgress){lastProgress=pct;callback('experience-progress',pct);}if(state.water>.01&&!reduced)busy=true;}

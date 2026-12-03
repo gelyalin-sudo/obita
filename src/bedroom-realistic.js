@@ -84,8 +84,11 @@ function build(T,data,r,procedural){
  p.add(sun,sun.target);
  const ambient=new T.HemisphereLight(day?'#e7e8e1':'#e5cfb1',day?'#bd9e76':'#806b52',day?.30:off?.10:.14);
  p.add(ambient);
- for(const x of [L+.075,R-.075])box(p,x,H-.065,0,.015,.018,d-.1,glow);for(const z of [B+.075,F-.075])box(p,0,H-.065,z,w-.1,.018,.015,glow);
- if(night)surfaces?.cove(T,p,w,d,3.8);
+ const coveGlow=emit('#ffe0b6',day?.24:2.25);
+ function coveStrip(x,z,width,depth){const strip=box(p,x,H-.105,z,width,.012,depth,coveGlow);strip.name='bedroom-ceiling-strip';strip.castShadow=false;}
+ for(const x of [L+.089,R-.089])coveStrip(x,0,.020,d-.16);
+ for(const z of [B+.089,F-.089])coveStrip(0,z,w-.16,.020);
+ if(night)surfaces?.cove(T,p,w,d,6);
  const shadeMat=linen.clone();
  shadeMat.side=T.DoubleSide;
  shadeMat.emissive=new T.Color('#c1a276');

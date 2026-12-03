@@ -88,7 +88,7 @@ function build(T,data,texture){
    box(k,x+.025,1.76,.55,.40,.025,.59,m.ivory);for(const zz of [.257,.843])box(k,x+.025,1.96,zz,.40,.40,.016,m.ivory);roundPart(k,x+.025,1.955,.55,.36,.36,.54,m.chrome,.008);roundPart(k,x-.163,1.955,.50,.016,.28,.39,m.screen,.006);box(k,x-.173,1.95,.50,.003,.22,.33,m.mirror);roundPart(k,x-.185,1.95,.70,.022,.22,.015,m.chrome,.006);box(k,x-.166,2.04,.78,.004,.035,.06,m.screen);for(const yy of [1.89,1.94,1.99]){const dial=cylinder(k,x-.174,yy,.78,.009,.008,m.chrome);dial.rotation.z=Math.PI/2;}
    if(!data.walk||!window.ObitaExperience)roundPart(k,x,1.05,d/2-.40,.65,2.1,.7,m.white,.025);
    for(let zz=z-len/2+.15;zz<z+len/2;zz+=.3)for(let yy=1.05;yy<1.55;yy+=.15)box(p,w/2-.065,yy,zz,.012,.146,.296,m.backsplash||m.ivory,.003);
-   box(p,w/2-.20,1.55,z,.022,.018,len,glow);plant(k,x,.98,-1.26,.10);
+   if(!data.walk)box(p,w/2-.20,1.55,z,.022,.018,len,glow);plant(k,x,.98,-1.26,.10);
    roundPart(k,x+.19,1.16,-1.15,.028,.37,.22,m.wood,.035);bottle(k,x+.08,.97,-1.02,'#726745',.19);bottle(k,x+.17,.97,-.97,'#8b673e',.13);
   }
   if(on('table')){const table=group(p,'table'),x=-w/2+.40,z=-.3;roundPart(table,x,.76,z,.7,.045,1.13,m.wood,.018);for(const xx of [x-.28,x+.28])for(const zz of [z-.48,z+.48]){const leg=cylinder(table,xx,.37,zz,.024,.73,m.wood,.016);leg.rotation.z=(xx-x)*-.09;}
@@ -161,7 +161,18 @@ function build(T,data,texture){
  function fill(color,power,x,y,z,distance=2){if(off)return;const lamp=new T.PointLight(color,power,distance,2);lamp.position.set(x,y,z);lamp.castShadow=false;p.add(lamp);}
  function reflectingMirror(parent,x,y,z,width,tall,rounded=false){if(!window.Reflector||data.quality==='low')return;const mirror=new window.Reflector(rounded?new T.ShapeGeometry(roundedOutline(width,tall,.085),12):new T.PlaneGeometry(width,tall),{textureWidth:data.walk?1024:512,textureHeight:rounded?1024:data.walk?1536:768,multisample:0,color:0xd5d8d0,clipBias:.004});mirror.name='room-reflection';mirror.position.set(x,y,z);mirror.rotation.y=Math.PI/2;parent.add(mirror);}
  if(type==='kitchen')surfaces?.area(T,p,day?'#e4edf4':'#a8bfda',day?3.1:.12,1.55,2.10,0,1.35,-d/2+.13,0,1,0,'kitchen-window-light');
- if(type==='kitchen'&&cfg.kitchen!==false){const x=w/2-.31;surfaces?.area(T,p,'#ffe8cb',off?0:day?1.2:2.8,.15,d-1.35,w/2-.30,1.52,-.15,w/2-.30,.9,-.15,'worktop-strip');}
+ if(type==='kitchen'&&cfg.kitchen!==false){
+  const x=w/2-.29,len=d-1.38;
+  surfaces?.accentStrip(T,p,{name:'kitchen-worktop-strip',position:[x,1.56,-.15],size:[.036,.016,len],beam:[.13,len],aim:[x-.06,.94,-.15],power:off?0:day?1.1:3.8});
+ }
+ if(type==='hall'){
+  const x=w/2-(cfg.wardrobe===false?.076:.67),len=d-.56;
+  surfaces?.accentStrip(T,p,{name:'hall-floor-strip',position:[x,.103,0],size:[.018,.013,len],beam:[len,.067],aim:[x-.30,.01,0],power:off?0:day?.36:2.4});
+ }
+ if(type==='bath'){
+  const z=-d/2+(cfg.tub===false?.083:.782),len=w-.37;
+  surfaces?.accentStrip(T,p,{name:'bath-floor-strip',position:[0,.11,z],size:[len,.013,.028],beam:[len,.095],aim:[0,.008,z+.22],power:off?0:day?.64:3.5,color:'#ffd3a0'});
+ }
  if(type==='hall'){const mir=p.getObjectByName('mirror');if(mir){const mz=mir.userData.hallMirrorCenter;reflectingMirror(mir,-w/2+.106,1.35,mz,.628,2.118,true);if(!off)for(const zz of [mz-.32,mz+.32])surfaces?.area(T,p,'#ffe0b0',day?.35:1.2,.04,1.9,-w/2+.08,1.35,zz,-w/2,1.35,zz,'hall-mirror-wall-wash');}if(cfg.wardrobe!==false&&p.getObjectByName('wardrobe')){const ward=p.getObjectByName('wardrobe'),n=ward.userData.hallNiche;if(!off)surfaces?.area(T,p,'#ffdda5',day?8:18,n.width-.07,.07,n.front+.11,2.09,n.center,n.back,1.25,n.center,'hall-niche-light');if(!off)surfaces?.area(T,p,'#ffe7ca',day?1.25:2.0,1.65,1.8,w/2-1.3,1.65,.1,w/2,1.45,.1,'hall-joinery-bounce');}const mat=box(p,0,.012,d/2-.39,.77,.012,.47,m.linen,.02);mat.name='entry-mat';for(const zz of [d/2-.62,d/2-.16])box(p,0,.02,zz,.76,.004,.014,m.dark);}
 
  if(type==='bath'){const van=p.getObjectByName('vanity');if(van){reflectingMirror(van,-w/2+.081,1.6,d/2-.43,.61,.78);fill('#ffe4c1',.38,-w/2+.20,1.95,d/2-.43,1.6);}const washer=p.getObjectByName('washer');if(washer){for(let i=0;i<3;i++){const towel=roundPart(washer,-w/2+.30,.92+i*.032,-d/2+1.12,.38,.028,.28,i===1?m.plum:m.linen,.012);towel.rotation.y=i*.05;const cloth=new T.PlaneGeometry(.36,.26,16,12);cloth.rotateX(-Math.PI/2);const v=cloth.attributes.position;for(let q=0;q<v.count;q++)v.setY(q,.0025*Math.sin(v.getX(q)*65+i)+.0015*Math.cos(v.getZ(q)*52));cloth.computeVertexNormals();const fold=new T.Mesh(cloth,i===1?m.plum:m.linen);fold.position.set(-w/2+.30,.936+i*.032,-d/2+1.12);fold.rotation.y=i*.05;fold.receiveShadow=true;washer.add(fold);}for(const z of [-d/2+.98,-d/2+1.08]){const dial=cylinder(washer,-w/2+.60,.75,z,.017,.012,m.chrome);dial.rotation.z=Math.PI/2;}}}
