@@ -383,4 +383,15 @@ body[data-screen=editor] #app-header{background:#f3efe7;border-color:#dcd5ca}.fl
 }
 
 /* Shared chrome, including the immersive view. */
+.walking .three-options .walk-fridge {
+  min-height: 44px;
+  padding: 7px 12px;
+  border: 1px solid #d8c7af;
+  border-radius: 10px;
+  background: #f3e8d8;
+  color: #462d31;
+  font-size: 13px;
+}
+.walking .three-options .walk-fridge[hidden] { display: none; }
+.walking .three-options .walk-fridge:hover { background: #fff7e9; }
 .project-checklist b,.three-tools button{color:#673039}.project-checklist button{border-color:#dcd5ca}.project-mosaic .project-walk-tile{background:#344951;color:#faf4e9}.walking .three-options .segmented button.active{background:#673039;color:#fff}.walking .three-options .segmented{background:#25343b}.walk-hud .walk-clean,.walk-hud .walk-back,.walk-pad button{background:#344951db}.life-section{color:#657078}.life-menu .water-state{color:#716351}
