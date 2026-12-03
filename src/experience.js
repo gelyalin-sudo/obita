@@ -58,9 +58,10 @@ function create(T,model,data,callback,reduced=false){
   const worldToRoom=room.matrixWorld.clone().invert(),localPoint=new T.Vector3();
   fridgeDoor.userData.blocksWalk=(x,z,r)=>{
    localPoint.set(x,0,z).applyMatrix4(worldToRoom);
-   // Reserve the swing for the cat as soon as the hand reaches for the handle.
-   if(r>=.18&&fridgeMotion.reserved!==null&&Math.hypot(localPoint.x-fridgeDoor.position.x,localPoint.z-fridgeDoor.position.z)<.71+r+.025)
-    return fridgeSweep(localPoint,r+.025,fridgeT,fridgeMotion.reserved);
+   // Keep the swing clear for the cat during opening and while the door is open.
+   const swingTarget=fridgeMotion.reserved??(fridgeT>0?0:null);
+   if(r>=.18&&swingTarget!==null&&Math.hypot(localPoint.x-fridgeDoor.position.x,localPoint.z-fridgeDoor.position.z)<.71+r+.025)
+    return fridgeSweep(localPoint,r+.025,fridgeT,swingTarget);
    return fridgeCollision(localPoint,r,fridgeT);
   };
   fridgeLight=new T.PointLight('#e4f5ff',fridgeT*.7,2.3,2);fridgeLight.position.set(x-.10,1.90,z);root.add(fridgeLight);
