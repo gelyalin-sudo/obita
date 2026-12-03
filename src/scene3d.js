@@ -197,13 +197,18 @@ function makeRoomVisibility(data){
  const {portals,roomGroups,navigation}=data;
  const frustum=new T.Frustum(),viewProjection=new T.Matrix4(),seen=new Set();
  const masks=new Map();
+ const sharedActors=[model.getObjectByName('cat')];
  for(const [index,room] of roomGroups.entries()){
   const layer=index+1;
   masks.set(room.name,1<<layer);
   // Keep the lights on the common layer so passing a doorway doesn't recompile shaders.
-  room.traverse(object=>{if(object.geometry)object.layers.set(layer);});
+  room.traverse(object=>{
+   if(object.geometry)object.layers.set(layer);
+   if(object.userData.firstPerson)sharedActors.push(object);
+  });
  }
- model.getObjectByName('cat')?.traverse(object=>object.layers.set(0));
+ // Hands follow the camera even when their animation belongs to another room.
+ for(const actor of sharedActors)actor?.traverse(object=>object.layers.set(0));
  const doors=portals.map(portal=>{
   const x=Math.abs(Math.cos(portal.yaw))*.55+Math.abs(Math.sin(portal.yaw))*.30;
   const z=Math.abs(Math.sin(portal.yaw))*.55+Math.abs(Math.cos(portal.yaw))*.30;
