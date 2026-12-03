@@ -220,7 +220,8 @@ function mount(node,data,onAction){if(!node)return;callback=onAction||(()=>{});l
   update(data);if(data.walk)renderer.domElement.focus({preventScroll:true});
  }catch(e){node.textContent='3D не удалось запустить. Нужен браузер с поддержкой WebGL. Можно продолжить в режиме «Схема» или открыть «Образы».';node.classList.add('three-error');callback('scene-error');console.error(e);}
 }
-function update(data){if(!scene)return;sceneReady=false;lastData=data;disposeModel();for(const o of [...scene.children]){scene.remove(o);o.dispose?.();o.shadow?.map?.dispose();}model=buildModel(data);if(data.ufa)window.ApartmentLayout?.apply(T,model);scene.add(model);
+let modelSignature='';
+function update(data){if(!scene)return;const signature=JSON.stringify(data);if(model&&signature===modelSignature){lastData=data;callback('scene-ready');schedule();return;}sceneReady=false;lastData=data;disposeModel();for(const o of [...scene.children]){scene.remove(o);o.dispose?.();o.shadow?.map?.dispose();}model=buildModel(data);if(data.ufa)window.ApartmentLayout?.apply(T,model);scene.add(model);
  // Mirrors share a 30 Hz reflection budget; the main view and movement remain full rate.
  model.traverse(m=>{if(!m.isReflector)return;const renderReflection=m.onBeforeRender;let previous=-Infinity;m.onBeforeRender=function(...args){const now=performance.now();if(now-previous<33)return;previous=now;const hidden=[];args[1].traverse(o=>{if(o.isReflector&&o!==m&&o.visible){hidden.push(o);o.visible=false;}});try{renderReflection.apply(this,args);}finally{hidden.forEach(o=>o.visible=true);}};});
  experience=model.userData.connected
@@ -228,11 +229,11 @@ function update(data){if(!scene)return;sceneReady=false;lastData=data;disposeMod
   :window.ObitaExperience?.create(T,model,data,callback,reducedMotion)||null;
  if(data.ufa)window.ApartmentLayout?.apply(T,model);
  lightScene(data);
- const key=String(data.ufa)+'|'+String(data.walk)+'|'+(model.userData.connected?'whole-apartment':data.focus)+'|'+data.rooms.map(r=>r.id).join(',');if(key!==focusKey)poseTransition=null;if(data.walk)setupWalking(key!==focusKey);else if(key!==focusKey)reset();focusKey=key;schedule();}
+ const key=String(data.ufa)+'|'+String(data.walk)+'|'+(model.userData.connected?'whole-apartment':data.focus)+'|'+data.rooms.map(r=>r.id).join(',');if(key!==focusKey)poseTransition=null;if(data.walk)setupWalking(key!==focusKey);else if(key!==focusKey)reset();focusKey=key;modelSignature=signature;schedule();}
 function lightScene(data){
  const day=data.light==='day',off=data.light==='off';
  realisticProfile=data.ufa&&data.walk;
- scene.background=new T.Color(data.walk?'#d9dbe6':day?'#ecebf3':'#29243d');
+ scene.background=new T.Color(data.walk?'#d9dbe6':day?'#e5e8e5':'#303b42');
  renderer.toneMappingExposure=realisticProfile?(day?1.04:off?1.08:1.14):1.1;
  scene.environment=realisticProfile?bedroomEnvironment(data.light):null;
 
