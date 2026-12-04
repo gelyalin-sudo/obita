@@ -157,8 +157,23 @@ function toggleUfaCurtain(key){if(!['dividerClosed','mirrorCurtain'].includes(ke
 
 function startWalk(){flowStage=3;activePanel='lighting';walkPaused=false;window.Svoya3D?.setPaused(false);const r=brief.spaces.find(r=>r.id===sceneFocus)||selectedRooms()[0]||brief.spaces[0];if(!r){toast('Добавьте хотя бы одно помещение.');return;}appScreen='editor';walkMode=true;sceneFocus=r.id;previewMode='3d';settingsOpen=false;render();}
 let latestDoorPrompt=null;
+function setSceneLight(mode){
+ if(!['day','evening','color','off'].includes(mode)||sceneLight===mode)return;
+ sceneLight=mode;
+ if(!window.Svoya3D?.setLighting(mode)){render();return;}
+ for(const button of document.querySelectorAll('[data-action="three-light"]')){
+  const selected=button.dataset.value===mode;
+  button.setAttribute('aria-pressed',String(selected));
+  button.classList.toggle('active',selected);
+ }
+ const toggle=$('.walk-actions [data-value="light"]');
+ if(toggle){
+  toggle.setAttribute('aria-pressed',String(mode!=='off'));
+  toggle.textContent=mode==='off'?'☀ Включить свет':'☾ Выключить свет';
+ }
+}
 function refreshWalkRoom(id){if(!brief.spaces.some(r=>r.id===id))return;sceneFocus=id;const r=brief.spaces.find(r=>r.id===id);const title=$('.walk-location strong');if(title)title.textContent='Вы сейчас: '+r.name;const label=$('.walk-location span');if(label)label.textContent='Уфа · 3D-прогулка · размеры приблизительные';const current=$('#walk-current-room');if(current)current.textContent=r.name+' · '+r.area+' м²';document.querySelectorAll('[data-live-room]').forEach(el=>el.classList.toggle('active',el.dataset.liveRoom===id));const actions=$('.walk-actions');if(actions)actions.innerHTML=walkActions();handleWalkAction('door-prompt',latestDoorPrompt);refreshExperienceHUD();}
-function handleWalkAction(action,value){if(action==='scene-ready'||action==='scene-error'){document.querySelectorAll('.scene-loading').forEach(e=>e.remove());return;}if(action==='pause'){setWalkPause(!walkPaused);return;}if(action==='door-prompt'){latestDoorPrompt=value;const b=$('#door-action');if(b){b.textContent=value?.title||'Подойдите к двери';b.disabled=!value||value.busy;}return;}if(action==='current-room'){refreshWalkRoom(value);return;}if(action==='message'){toast(value);return;}if(action==='experience-state'){refreshExperienceHUD(value?.message);return;}if(action==='experience-progress'){const p=$('#bath-progress');if(p)p.textContent=value+'%';if(value===60||value===100||value===0)refreshExperienceHUD();return;}if(action==='texture-error'){toast('Не загрузилась текстура. Переоткройте файл спальни.');return;}if(['divider','mirror-curtain'].includes(action)){toggleUfaCurtain(action==='divider'?'dividerClosed':'mirrorCurtain');return;}if(action==='exit'){walkMode=false;render();}else if(action==='light'){sceneLight=sceneLight==='off'?'evening':'off';render();}else if(action==='next-room'){if(isConnectedWalk()){toast('Пройдите в соседнюю комнату через прихожую.');return;}const list=brief.spaces,at=list.findIndex(r=>r.id===sceneFocus);sceneFocus=list[(at+1)%list.length]?.id||'';render();}else if(action==='pose'){toast(value==='bed'?'Вы на кровати. Попробуйте лёгкий прыжок или встаньте.':'Вы на диване. Осмотритесь или встаньте.');}else if(action==='motion-reduced')toast('Анимация прыжка отключена: в системе включено уменьшение движения.');}
+function handleWalkAction(action,value){if(action==='scene-ready'||action==='scene-error'){document.querySelectorAll('.scene-loading').forEach(e=>e.remove());return;}if(action==='pause'){setWalkPause(!walkPaused);return;}if(action==='door-prompt'){latestDoorPrompt=value;const b=$('#door-action');if(b){b.textContent=value?.title||'Подойдите к двери';b.disabled=!value||value.busy;}return;}if(action==='current-room'){refreshWalkRoom(value);return;}if(action==='message'){toast(value);return;}if(action==='experience-state'){refreshExperienceHUD(value?.message);return;}if(action==='experience-progress'){const p=$('#bath-progress');if(p)p.textContent=value+'%';if(value===60||value===100||value===0)refreshExperienceHUD();return;}if(action==='texture-error'){toast('Не загрузилась текстура. Переоткройте файл спальни.');return;}if(['divider','mirror-curtain'].includes(action)){toggleUfaCurtain(action==='divider'?'dividerClosed':'mirrorCurtain');return;}if(action==='exit'){walkMode=false;render();}else if(action==='light'){setSceneLight(sceneLight==='off'?'evening':'off');}else if(action==='next-room'){if(isConnectedWalk()){toast('Пройдите в соседнюю комнату через прихожую.');return;}const list=brief.spaces,at=list.findIndex(r=>r.id===sceneFocus);sceneFocus=list[(at+1)%list.length]?.id||'';render();}else if(action==='pose'){toast(value==='bed'?'Вы на кровати. Попробуйте лёгкий прыжок или встаньте.':'Вы на диване. Осмотритесь или встаньте.');}else if(action==='motion-reduced')toast('Анимация прыжка отключена: в системе включено уменьшение движения.');}
 function experienceControls(){
  const r=brief.spaces.find(r=>r.id===sceneFocus),s=window.ObitaExperience?.state()||{},cfg=brief.furniture?.[sceneFocus]||{};if(projectMode!=='ufa')return '';
  const busy=s.interaction||window.ApartmentDoors?.isBusy(),b=(v,t,off=false)=>`<button data-action="walk-action" data-value="${v}" ${off||busy&&v!=='sound'?'disabled':''}>${t}</button>`;let out='';
@@ -290,7 +305,7 @@ if(a==='walk-action'){window.Svoya3D?.action(el.dataset.value);return;}
 if(a==='walk-room'){if(isConnectedWalk())return;if(brief.spaces.some(r=>r.id===el.dataset.id)){sceneFocus=el.dataset.id;render();}return;}
 if(a==='capture-view'){const url=window.Svoya3D?.snapshot();if(!url){toast('Сначала откройте 3D-пространство.');return;}lastSnapshot=url;const link=document.createElement('a');link.href=url;link.download='obita-room.png';link.click();toast('Ракурс сохранён в PNG и добавлен в паспорт проекта.');return;}
 
-if(a==='three-light'){if(['day','evening','color','off'].includes(el.dataset.value))sceneLight=el.dataset.value;render();return;}
+if(a==='three-light'){setSceneLight(el.dataset.value);return;}
 if(a==='three-reset'){window.Svoya3D?.reset();return;}
 if(a==='three-zoom-in'||a==='three-zoom-out'){window.Svoya3D?.zoom(a==='three-zoom-in'?.85:1.18);return;}
 if(a==='furniture-toggle'||a==='furniture-variant'){const r=brief.spaces.find(r=>r.id===el.dataset.room);if(!r)return;const k=el.dataset.key;if(![...furnitureKeys(r.type),'sofaShape','tableShape'].includes(k))return;brief.furniture??={};const cfg=brief.furniture[r.id]??={};if(a==='furniture-toggle')cfg[k]=cfg[k]===false;else if(['straight','corner','round','rect'].includes(el.dataset.value))cfg[k]=el.dataset.value;previewMode='3d';save();render();return;}

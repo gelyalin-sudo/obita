@@ -1,6 +1,7 @@
 /* One persistent apartment, approximate measured-area shell, world-space navigation. */
 (function(){'use strict';
 const catRadius=.15;
+const collisionLayer=31;
 function build(T,data,texture){
  const root=new T.Group();root.name='connected-ufa';const front=19.55/3.5/2,hallDepth=8.95/3.5,hallZ=front+.12+hallDepth/2;
  const definitions=[{type:'living',w:3.5,d:19.55/3.5,x:0,z:0,yaw:0},{type:'kitchen',w:2.3,d:9.82/2.3,x:3.02,z:front-9.82/2.3/2,yaw:0},{type:'hall',w:3.5,d:hallDepth,x:2.2,z:hallZ,yaw:0},{type:'bath',w:1.8,d:4.22/1.8,x:.45-.12-4.22/1.8/2,z:hallZ,yaw:Math.PI/2}];
@@ -23,9 +24,17 @@ function build(T,data,texture){
  const bounds={minX:Math.min(...floors.map(f=>f.minX)),maxX:Math.max(...floors.map(f=>f.maxX)),minZ:Math.min(...floors.map(f=>f.minZ)),maxZ:Math.max(...floors.map(f=>f.maxZ))};
  root.userData={ufa:true,connected:true,provisionalDimensions:true,rooms:4,floors,portals,bounds,roomGroups:rooms};window.ApartmentLayout?.apply(T,root);return root;
 }
-function navigation(T,model){const {floors,portals,bounds,roomGroups}=model.userData;const bathroom=roomGroups.find(room=>room.userData.type==='bath')?.name;let objects=[],gridCache=null;
- function refresh(){gridCache=null;model.updateMatrixWorld(true);objects=[];model.traverse(o=>{if(o.userData.furniture&&!['rug','divider','mirror'].includes(o.userData.furniture))objects.push({key:o.userData.furniture,object:o,box:new T.Box3().setFromObject(o)});});}
- function obstacleUpdate(){for(const o of objects)if(o.object.userData.dynamicCollision)o.box.setFromObject(o.object);}
+function navigation(T,model){const {floors,portals,bounds,roomGroups}=model.userData;const bathroom=roomGroups.find(room=>room.userData.type==='bath')?.name;let objects=[];const grids=new Map(),moving=new Map();
+ function refresh(){grids.clear();moving.clear();model.updateMatrixWorld(true);objects=[];model.traverse(o=>{if(o.userData.furniture&&!['rug','divider','mirror'].includes(o.userData.furniture))objects.push({key:o.userData.furniture,object:o,box:new T.Box3().setFromObject(o)});});}
+ function obstacleUpdate(){
+  for(const {object,box} of objects){
+   if(!object.userData.dynamicCollision||object.userData.portalDoor)continue;
+   const previous=moving.get(object);
+   if(previous?.x===object.position.x&&previous.yaw===object.rotation.y)continue;
+   box.setFromObject(object);
+   moving.set(object,{x:object.position.x,yaw:object.rotation.y});
+  }
+ }
  function contains(f,x,z,m=0){return x>=f.minX+m&&x<=f.maxX-m&&z>=f.minZ+m&&z<=f.maxZ-m;}
  function onFloor(x,z,r){return floors.some(f=>contains(f,x,z,r+.055))||portals.some(p=>{const dx=x-p.x,dz=z-p.z,along=Math.cos(p.yaw)*dx-Math.sin(p.yaw)*dz,across=Math.sin(p.yaw)*dx+Math.cos(p.yaw)*dz;return Math.abs(along)<=.41-r&&Math.abs(across)<=.37;});}
  function free(x,z,r=.13){return onFloor(x,z,r)&&!portals.some(p=>{if(!p.door||p.door.state.angle< -1.35)return false;const dx=x-p.x,dz=z-p.z;return Math.abs(Math.cos(p.yaw)*dx-Math.sin(p.yaw)*dz)<.47+r&&Math.abs(Math.sin(p.yaw)*dx+Math.cos(p.yaw)*dz)<.12+r;})&&!objects.some(o=>o.object.userData.blocksWalk?o.object.userData.blocksWalk(x,z,r):o.object.userData.portalDoor?window.ApartmentDoors.collision(T,o.object.userData.portalDoor,x,z,r):x>o.box.min.x-r&&x<o.box.max.x+r&&z>o.box.min.z-r&&z<o.box.max.z+r);}
@@ -42,18 +51,20 @@ function navigation(T,model){const {floors,portals,bounds,roomGroups}=model.user
   const startRoom=roomAt(from.x,from.z),endRoom=roomAt(to.x,to.z);
   // The aisle between the toilet and washer is narrower than the regular grid spacing.
   const step=startRoom===bathroom||endRoom===bathroom ? .08 : .12;
-  const nx=Math.ceil((bounds.maxX-bounds.minX)/step)+1,nz=Math.ceil((bounds.maxZ-bounds.minZ)/step)+1,prev=new Map();const stamp=[r,step,...portals.map(p=>p.door?.state.angle??0),...objects.filter(o=>o.object.userData.dynamicCollision).flatMap(o=>[o.box.min.x,o.box.max.x,o.box.min.z,o.box.max.z])].map(v=>Number(v).toFixed(4)).join('|');if(gridCache?.stamp!==stamp){const nodes=[];for(let iz=0;iz<nz;iz++)for(let ix=0;ix<nx;ix++){const x=bounds.minX+ix*step,z=bounds.minZ+iz*step;nodes.push({x,z,ix,iz,ok:free(x,z,r)});}gridCache={stamp,nodes};}const nodes=gridCache.nodes;let a=-1,b=-1,da=Infinity,db=Infinity;nodes.forEach((n,id)=>{if(!n.ok)return;const d1=(n.x-from.x)**2+(n.z-from.z)**2,d2=(n.x-to.x)**2+(n.z-to.z)**2;if(d1<da){da=d1;a=id;}if(d2<db){db=d2;b=id;}});if(a<0||b<0)return[];const queue=[a];prev.set(a,-1);for(let q=0;q<queue.length;q++){const i=queue[q];if(i===b)break;const n=nodes[i];for(const [dx,dz]of [[1,0],[-1,0],[0,1],[0,-1]]){const xx=n.ix+dx,zz=n.iz+dz,j=zz*nx+xx;if(xx<0||zz<0||xx>=nx||zz>=nz||prev.has(j)||!nodes[j].ok)continue;const v=nodes[j];if(!free((n.x+v.x)/2,(n.z+v.z)/2,r))continue;prev.set(j,i);queue.push(j);}}let waitingDoor=null;if(!prev.has(b)){const queueRooms=[{id:startRoom,via:[]}],seen=new Set([startRoom]);let gates=[];for(const item of queueRooms){if(item.id===endRoom){gates=item.via;break;}for(const p of portals){const next=p.from===item.id?p.to:p.to===item.id?p.from:null;if(next&&!seen.has(next)){seen.add(next);queueRooms.push({id:next,via:[...item.via,p]});}}}const closed=gates.find(p=>p.door&&p.door.state.angle>=-1.35);if(!closed)return[];waitingDoor=closed.from;let best=Infinity;for(const id of prev.keys()){const n=nodes[id],d=(n.x-closed.x)**2+(n.z-closed.z)**2;if(d<best){best=d;b=id;}}}const out=[];for(let i=b;i!==-1;i=prev.get(i))out.push({x:nodes[i].x,z:nodes[i].z});out.reverse();out.waitingDoor=waitingDoor;return out;}
+  const nx=Math.ceil((bounds.maxX-bounds.minX)/step)+1,nz=Math.ceil((bounds.maxZ-bounds.minZ)/step)+1,prev=new Map();const stamp=[r,step,...portals.map(p=>p.door?.state.angle??0),...objects.filter(o=>o.object.userData.dynamicCollision).flatMap(o=>[o.box.min.x,o.box.max.x,o.box.min.z,o.box.max.z])].map(v=>Number(v).toFixed(4)).join('|');const gridKey=step+'|'+r;let grid=grids.get(gridKey);if(grid?.stamp!==stamp){const nodes=[];for(let iz=0;iz<nz;iz++)for(let ix=0;ix<nx;ix++){const x=bounds.minX+ix*step,z=bounds.minZ+iz*step;nodes.push({x,z,ix,iz,ok:free(x,z,r)});}grid={stamp,nodes};grids.set(gridKey,grid);}const nodes=grid.nodes;let a=-1,b=-1,da=Infinity,db=Infinity;nodes.forEach((n,id)=>{if(!n.ok)return;const d1=(n.x-from.x)**2+(n.z-from.z)**2,d2=(n.x-to.x)**2+(n.z-to.z)**2;if(d1<da){da=d1;a=id;}if(d2<db){db=d2;b=id;}});if(a<0||b<0)return[];const queue=[a];prev.set(a,-1);for(let q=0;q<queue.length;q++){const i=queue[q];if(i===b)break;const n=nodes[i];for(const [dx,dz]of [[1,0],[-1,0],[0,1],[0,-1]]){const xx=n.ix+dx,zz=n.iz+dz,j=zz*nx+xx;if(xx<0||zz<0||xx>=nx||zz>=nz||prev.has(j)||!nodes[j].ok)continue;const v=nodes[j];if(!free((n.x+v.x)/2,(n.z+v.z)/2,r))continue;prev.set(j,i);queue.push(j);}}let waitingDoor=null;if(!prev.has(b)){const queueRooms=[{id:startRoom,via:[]}],seen=new Set([startRoom]);let gates=[];for(const item of queueRooms){if(item.id===endRoom){gates=item.via;break;}for(const p of portals){const next=p.from===item.id?p.to:p.to===item.id?p.from:null;if(next&&!seen.has(next)){seen.add(next);queueRooms.push({id:next,via:[...item.via,p]});}}}const closed=gates.find(p=>p.door&&p.door.state.angle>=-1.35);if(!closed)return[];waitingDoor=closed.from;let best=Infinity;for(const id of prev.keys()){const n=nodes[id],d=(n.x-closed.x)**2+(n.z-closed.z)**2;if(d<best){best=d;b=id;}}}const out=[];for(let i=b;i!==-1;i=prev.get(i))out.push({x:nodes[i].x,z:nodes[i].z});out.reverse();out.waitingDoor=waitingDoor;return out;}
  refresh();return {free,roomAt,nearest,path,refresh,obstacleUpdate,bounds,catRadius,objects:()=>objects};
 }
 function experience(T,model,data,callback,reduced){const nav=navigation(T,model),rooms=model.userData.roomGroups;model.userData.navigation=nav;let active=data.focus||rooms[0].name,notified=null,owner=null;const entries=[];
- for(const room of rooms){const roomData={...data,focus:room.name,connected:true,runtimeActive:room.name===active,catOwner:room.userData.type==='living',globalTick:room.userData.type==='bath',navigation:nav};const proxy={children:[room],updateMatrixWorld:force=>model.updateMatrixWorld(force)};const runtime=window.ObitaExperience.create(T,proxy,roomData,(a,v)=>callback(a,v),reduced);const e={room,data:roomData,runtime,camera:new T.PerspectiveCamera()};entries.push(e);if(roomData.catOwner)owner=e;}
+ for(const room of rooms){const roomData={...data,focus:room.name,connected:true,runtimeActive:room.name===active,catOwner:room.userData.type==='living',globalTick:room.userData.type==='bath',navigation:nav};const proxy={children:[room],updateMatrixWorld:force=>model.updateMatrixWorld(force)};const runtime=window.ObitaExperience.create(T,proxy,roomData,(a,v)=>callback(a,v),reduced);const e={room,data:roomData,runtime,camera:new T.PerspectiveCamera(),
+  worldToRoom:room.matrixWorld.clone().invert(),inverseRotation:room.getWorldQuaternion(new T.Quaternion()).invert(),
+  viewer:{pos:new T.Vector3(),pose:'stand',yaw:0}};entries.push(e);if(roomData.catOwner)owner=e;}
  nav.refresh();const doors=window.ApartmentDoors?.create(T,model,callback,reduced,()=>owner?.runtime.debug().cat);
- function localViewer(e,v){const p=e.room.worldToLocal(v.pos.clone());return {...v,pos:p,yaw:(v.yaw||0)+e.room.userData.yaw};}
+ function localViewer(e,v){const p=v.pos.clone().applyMatrix4(e.worldToRoom);return {...v,pos:p,yaw:(v.yaw||0)+e.room.userData.yaw};}
  function actionEntry(name){if(['pet-cat','cat-follow','cat-bed'].includes(name))return owner;if(name==='fridge')return entries.find(e=>e.room.userData.type==='kitchen');return entries.find(e=>e.room.name===active)||entries[0];}
  function act(name,viewer){if(name==='door-nearest'||name.startsWith('door:')){if(entries[0].runtime.isBusy())return{};return doors?.act(name,viewer)||{};}if(doors?.isBusy()&&name!=='fridge')return{};const e=actionEntry(name);if(!e)return{};const result=e.runtime.act(name,localViewer(e,viewer));if(result?.camera){const c=result.camera,p=e.room.localToWorld(new T.Vector3(c.x,c.y,c.z));result.camera={...c,x:p.x,y:p.y,z:p.z,yaw:c.yaw-e.room.userData.yaw};}if(result?.lookAt)result.lookAt=e.room.localToWorld(result.lookAt.clone());if(result?.stepTo)result.stepTo=e.room.localToWorld(result.stepTo);return result;}
- function tick(dt,now,viewer){const doorBusy=doors?.tick(dt,viewer);nav.obstacleUpdate();active=nav.roomAt(viewer.pos.x,viewer.pos.z,active);let busy=doorBusy;for(const e of entries){e.data.runtimeActive=e.room.name===active;busy=e.runtime.tick(dt,now,{...localViewer(e,viewer),pose:e.data.runtimeActive?viewer.pose:'stand'})||busy;}if(notified!==active){notified=active;callback('current-room',active);}return busy;}
- function afterCamera(camera,pose,blend){for(const e of entries){const inverse=e.room.getWorldQuaternion(new T.Quaternion()).invert();e.camera.position.copy(e.room.worldToLocal(camera.position.clone()));e.camera.quaternion.copy(inverse.multiply(camera.quaternion));e.runtime.afterCamera(e.camera,e.data.runtimeActive?pose:'stand',blend);}doors?.afterCamera(camera);}
- return {handles:n=>n==='door-nearest'||n.startsWith('door:')||entries[0].runtime.handles(n),act,tick,afterCamera,poseHeight:pose=>entries.find(e=>e.data.runtimeActive)?.runtime.poseHeight(pose),isBusy:()=>doors?.isBusy()||entries[0].runtime.isBusy(),cancelMotion:()=>{doors?.cancel();const motion=window.ObitaExperience.state().interaction;if(motion)entries.find(e=>e.runtime.debug().motion?.room===e.room.name)?.runtime.cancelMotion();},dispose:()=>{doors?.dispose();entries.forEach(e=>e.runtime.dispose());},activeRoom:()=>active,debug:()=>({entries,owner,nav,active,doors}),navigation:nav};
+ function tick(dt,now,viewer){const doorBusy=doors?.tick(dt,viewer);nav.obstacleUpdate();active=nav.roomAt(viewer.pos.x,viewer.pos.z,active);let busy=doorBusy;for(const e of entries){e.data.runtimeActive=e.room.name===active;e.viewer.pos.copy(viewer.pos).applyMatrix4(e.worldToRoom);e.viewer.yaw=(viewer.yaw||0)+e.room.userData.yaw;e.viewer.pose=e.data.runtimeActive?viewer.pose:'stand';busy=e.runtime.tick(dt,now,e.viewer)||busy;}if(notified!==active){notified=active;callback('current-room',active);}return busy;}
+ function afterCamera(camera,pose,blend){for(const e of entries){e.camera.position.copy(camera.position).applyMatrix4(e.worldToRoom);e.camera.quaternion.multiplyQuaternions(e.inverseRotation,camera.quaternion);e.camera.aspect=camera.aspect;e.runtime.afterCamera(e.camera,e.data.runtimeActive?pose:'stand',blend);}doors?.afterCamera(camera);}
+ return {handles:n=>n==='door-nearest'||n.startsWith('door:')||entries[0].runtime.handles(n),act,tick,afterCamera,poseHeight:pose=>entries.find(e=>e.data.runtimeActive)?.runtime.poseHeight(pose),isBusy:()=>doors?.isBusy()||entries[0].runtime.isBusy(),cancelMotion:()=>{doors?.cancel();const motion=window.ObitaExperience.state().interaction;if(motion)entries.find(e=>e.runtime.debug().motion?.room===e.room.name)?.runtime.cancelMotion();},dispose:()=>{doors?.dispose();entries.forEach(e=>e.runtime.dispose());},activeRoom:()=>active,refreshLighting:()=>entries.forEach(e=>e.runtime.refreshLighting()),debug:()=>({entries,owner,nav,active,doors}),navigation:nav};
 }
 // A room can only be seen through a doorway. Keep the current room and any
 // neighbors reached through doorways in the camera frustum.
@@ -91,7 +102,65 @@ function roomVisibility(T,model,camera){
   camera.layers.mask=1;
   for(const room of seen)camera.layers.mask|=masks.get(room)||0;
  }
- return {apply,has:room=>seen.has(room),allLayers:(1<<(roomGroups.length+1))-1};
+ return {apply,has:room=>seen.has(room),maskFor:room=>1|(masks.get(room)||0)};
 }
-window.ConnectedApartment={build,navigation,experience,roomVisibility};
+function batchStaticMeshes(T,model){
+ const matrix=new T.Matrix4(),inverse=new T.Matrix4(),position=new T.Vector3();
+ for(const room of model.userData.roomGroups){
+  inverse.copy(room.matrixWorld).invert();
+  const groups=new Map();
+  function collect(object){
+   if(!object.visible||object.name==='life-interactions'||object.userData.action||object.userData.dynamicCollision||object.userData.unbatched)return;
+   const geometry=object.geometry,material=object.material;
+   if(object.isMesh&&!object.isReflector&&!object.isInstancedMesh&&!object.isSkinnedMesh&&material?.isMaterial&&
+      !material.transparent&&!geometry.morphAttributes.position&&geometry.drawRange.count===Infinity&&
+      Object.values(geometry.attributes).every(attribute=>!attribute.isInterleavedBufferAttribute&&attribute.array instanceof Float32Array)){
+    const {x,y,z}=position.setFromMatrixPosition(object.matrixWorld).applyMatrix4(inverse);
+    const cell=[x,y,z].map(value=>Math.floor(value/2)).join(',');
+    const layout=Object.entries(geometry.attributes).map(([name,attribute])=>[name,attribute.itemSize,attribute.normalized]).sort();
+    const key=JSON.stringify([material.id,cell,layout,object.castShadow,object.receiveShadow,object.renderOrder,object.layers.mask]);
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(object);
+   }
+   for(const child of object.children)collect(child);
+  }
+  collect(room);
+  for(const meshes of groups.values()){
+   if(meshes.length<4)continue;
+   const first=meshes[0],vertices=meshes.reduce((sum,mesh)=>sum+mesh.geometry.attributes.position.count,0);
+   const combined=new T.BufferGeometry(),attributes={};
+   for(const [name,attribute] of Object.entries(first.geometry.attributes)){
+    const array=new Float32Array(vertices*attribute.itemSize);
+    attributes[name]=array;
+    combined.setAttribute(name,new T.BufferAttribute(array,attribute.itemSize,attribute.normalized));
+   }
+   const indexCount=meshes.reduce((sum,mesh)=>sum+(mesh.geometry.index?.count??mesh.geometry.attributes.position.count),0);
+   const indices=vertices>65535?new Uint32Array(indexCount):new Uint16Array(indexCount);
+   let vertexOffset=0,indexOffset=0;
+   for(const mesh of meshes){
+    const geometry=mesh.geometry.clone();
+    geometry.applyMatrix4(matrix.multiplyMatrices(inverse,mesh.matrixWorld));
+    for(const [name,array] of Object.entries(attributes)){
+     const attribute=geometry.attributes[name];
+     array.set(attribute.array,vertexOffset*attribute.itemSize);
+    }
+    const count=geometry.index?.count??geometry.attributes.position.count;
+    for(let i=0;i<count;i++)indices[indexOffset++]=vertexOffset+(geometry.index?.getX(i)??i);
+    vertexOffset+=geometry.attributes.position.count;
+    mesh.userData.unbatchedLayer=mesh.layers.mask;
+    mesh.layers.set(collisionLayer);
+   }
+   combined.setIndex(new T.BufferAttribute(indices,1));
+   const batch=new T.Mesh(combined,first.material);
+   batch.name='static-room-batch';
+   batch.layers.mask=first.userData.unbatchedLayer;
+   batch.castShadow=first.castShadow;
+   batch.receiveShadow=first.receiveShadow;
+   batch.renderOrder=first.renderOrder;
+   batch.raycast=()=>{};
+   room.add(batch);
+  }
+ }
+}
+window.ConnectedApartment={build,navigation,experience,roomVisibility,batchStaticMeshes,collisionLayer};
 })();

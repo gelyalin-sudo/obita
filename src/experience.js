@@ -29,7 +29,15 @@ function create(T,model,data,callback,reduced=false){
  let windowHinge,curtains=[],fridgeDoor,fridgeLight,stockCola,water,stream,duck,duckBase,avatar,cat,catLegs=[],catHead,catTail,catBody,petHand;
  let winT=state.windowOpen?1:0,curtainT=state.curtainsClosed?1:0,fridgeT=fridgeMotion.progress,petUntil=0,drinkUntil=0,duckUntil=0,jump=null,clock=0,lastProgress=-1,dead=false,bodyPose='stand',route=[],routeAt=0,repath=0,catSpeed=state.catMotion?.speed||0,lastCatGoal=null;
  const fridgeAngle=1.35,fridgeHandle=new T.Vector3(-.08,1.24,-.60);
- const lightBases=[];room.traverse(o=>{if(o.isLight)lightBases.push([o,o.intensity]);});
+ const daylight=[];
+ if(type==='living')room.traverse(light=>{
+  if(light.isDirectionalLight||light.isRectAreaLight&&light.position.z<B+.3||light.isHemisphereLight)daylight.push({light,power:light.intensity});
+ });
+ function shadeDaylight(){for(const {light,power} of daylight)light.intensity=power*(1-curtainT*.72);}
+ function refreshLighting(){
+  for(const entry of daylight)entry.power=entry.light.intensity;
+  shadeDaylight();
+ }
  if(type==='living'&&room.userData.realisticBedroom){
   windowHinge=group('opening-window');windowHinge.position.set(-1.18,1.645,B+.045);windowHinge.userData.action='window';
   for(const xx of [0,.76])box(windowHinge,xx,0,0,.035,1.50,.055,white);for(const yy of [-.75,.75])box(windowHinge,.38,yy,0,.79,.035,.055,white);
@@ -183,20 +191,27 @@ function create(T,model,data,callback,reduced=false){
   if(name==='sound'){state.sound=!state.sound;emit(state.sound?'Тихие звуки включены.':'Звуки выключены.');}
   return{};
  }
+ const storageParts=[['storage-leaf','storageOpen'],['storage-drawer','drawerOpen']]
+  .map(([name,key])=>({part:room.getObjectByName(name),key}))
+  .filter(({part})=>part);
+ let appliedCurtainT,paintedBodyAlpha;
  const clamp01=v=>Math.max(0,Math.min(1,v));
  function ease(v,target,dt){return reduced?target:Math.abs(v-target)<.001?target:v+(target-v)*Math.min(1,dt*6);}
  function tick(dt,now,viewer){if(dead)return false;lastViewer=viewer;if(cat&&!state.catFollowing&&restViewer&&viewer.pose==='stand'&&viewer.pos.distanceTo(restViewer)>.45){state.catFollowing=true;state.catGoal=null;restViewer=null;route=[];repath=0;if(cat.position.y>.15&&!jump){const landing=pathTo(cat.position,viewer.pos)[0];if(landing)jump={from:cat.position.clone(),to:new T.Vector3(landing.x,.006,landing.z),start:clock,up:false};}}lastDelta=dt;clock+=dt;if(!data.connected||handMotion?.room===room.name)advanceHand(dt);let busy=!!handMotion;
   for(const g of [stockCola,tableCan,heldCan])g?.userData.setOpened?.(state.colaOpen?1:handMotion?.kind==='open'?smooth(Math.max(0,(handMotion.elapsed/handMotion.duration-.25)/.35)):0);if(tableCan)tableCan.visible=state.cola==='table';
-  for(const [name,key]of [['storage-leaf','storageOpen'],['storage-drawer','drawerOpen']]){const part=room.getObjectByName(name);if(!part)continue;const target=state[key]?1:0;const old=part.userData.openT||0;let t=ease(old,target,dt);if(name==='storage-leaf')part.rotation.y=-t*1.40;else part.position.x=part.userData.closedX-t*.32;part.updateWorldMatrix(true,true);const box=new T.Box3().setFromObject(part),v=room.localToWorld(viewer.pos.clone());const near=(x,z,r)=>x>box.min.x-r&&x<box.max.x+r&&z>box.min.z-r&&z<box.max.z+r;const cp=state.catPosition;if(near(v.x,v.z,.16)||cp&&near(cp.x,cp.z,.20)){t=old;state[key]=old>.5;if(name==='storage-leaf')part.rotation.y=-old*1.40;else part.position.x=part.userData.closedX-old*.32;}part.userData.openT=t;busy=busy||Math.abs(t-target)>.001;}
+  for(const {part,key}of storageParts){const target=state[key]?1:0;const old=part.userData.openT||0;let t=ease(old,target,dt);if(t===old&&old===target)continue;if(key==='storageOpen')part.rotation.y=-t*1.40;else part.position.x=part.userData.closedX-t*.32;part.updateWorldMatrix(true,true);const box=new T.Box3().setFromObject(part),v=room.localToWorld(viewer.pos.clone());const near=(x,z,r)=>x>box.min.x-r&&x<box.max.x+r&&z>box.min.z-r&&z<box.max.z+r;const cp=state.catPosition;if(near(v.x,v.z,.16)||cp&&near(cp.x,cp.z,.20)){t=old;state[key]=old>.5;if(key==='storageOpen')part.rotation.y=-old*1.40;else part.position.x=part.userData.closedX-old*.32;}part.userData.openT=t;busy=busy||Math.abs(t-target)>.001;}
   const oldWinT=winT,oldCurtainT=curtainT;winT=ease(winT,state.windowOpen?1:0,dt);curtainT=ease(curtainT,state.curtainsClosed?1:0,dt);
   busy=busy||winT!==oldWinT||curtainT!==oldCurtainT||Math.abs(winT-(state.windowOpen?1:0))>.001||Math.abs(curtainT-(state.curtainsClosed?1:0))>.001;
   if(windowHinge)windowHinge.rotation.y=-winT*1.04;
-  curtains.forEach((g,i)=>{if(g.userData.setCurtain)g.userData.setCurtain(curtainT);else{g.scale.x=.26+.74*curtainT;g.position.x=(i===0?-1:1)*1.11*(1-curtainT);}});
-  if(type==='living')for(const [l,power]of lightBases)if(l.isDirectionalLight||l.isRectAreaLight&&l.position.z<B+.3||l.isHemisphereLight)l.intensity=power*(1-curtainT*.72);
+  if(appliedCurtainT!==curtainT){
+   appliedCurtainT=curtainT;
+   curtains.forEach((g,i)=>{if(g.userData.setCurtain)g.userData.setCurtain(curtainT);else{g.scale.x=.26+.74*curtainT;g.position.x=(i===0?-1:1)*1.11*(1-curtainT);}});
+   shadeDaylight();
+  }
   busy=moveFridge(dt)||busy;
   if(state.tap&&(!data.connected||data.globalTick)){state.water=Math.min(1,state.water+dt/15);busy=true;if(state.water>=1){state.tap=false;emit('Ванна наполнена, кран закрыт.');}}
   if(state.draining&&(!data.connected||data.globalTick)){state.water=Math.max(0,state.water-dt/8);busy=true;if(state.water===0){state.draining=false;emit('Вода слита.');}}
-  if(water){water.visible=state.water>.01;water.position.y=.17+state.water*.33;const fillScale=.86+.14*state.water;water.scale.set(fillScale,fillScale,1);for(const b of bubbles){b.visible=state.water>.3;b.position.y=water.position.y+.01;}if(!reduced&&state.water>.01){const v=water.geometry.attributes.position;for(let i=0;i<v.count;i++)v.setZ(i,Math.sin(v.getX(i)*19+clock*2.5)*.0015+Math.cos(v.getY(i)*27-clock*1.8)*.0015);v.needsUpdate=true;water.geometry.computeVertexNormals();}stream.visible=state.tap;stream.scale.x=reduced?1:1+Math.sin(clock*17)*.1;duck.position.set(duckBase.x+(reduced?0:Math.sin(clock*.7)*.025),state.water>.01?water.position.y+.023:.19,duckBase.z);duck.rotation.z=reduced?0:Math.sin(clock*2)*(clock<duckUntil?.18:.025);duck.rotation.y=reduced?0:Math.sin(clock*.35)*.16;const pct=Math.round(state.water*100);if(pct!==lastProgress){lastProgress=pct;callback('experience-progress',pct);}if(state.water>.01&&!reduced)busy=true;}
+  if(water){water.visible=state.water>.01;water.position.y=.17+state.water*.33;const fillScale=.86+.14*state.water;water.scale.set(fillScale,fillScale,1);for(const b of bubbles){b.visible=state.water>.3;b.position.y=water.position.y+.01;}if(!reduced&&state.water>.01&&data.runtimeActive!==false){const v=water.geometry.attributes.position;for(let i=0;i<v.count;i++)v.setZ(i,Math.sin(v.getX(i)*19+clock*2.5)*.0015+Math.cos(v.getY(i)*27-clock*1.8)*.0015);v.needsUpdate=true;water.geometry.computeVertexNormals();}stream.visible=state.tap;stream.scale.x=reduced?1:1+Math.sin(clock*17)*.1;duck.position.set(duckBase.x+(reduced?0:Math.sin(clock*.7)*.025),state.water>.01?water.position.y+.023:.19,duckBase.z);duck.rotation.z=reduced?0:Math.sin(clock*2)*(clock<duckUntil?.18:.025);duck.rotation.y=reduced?0:Math.sin(clock*.35)*.16;const pct=Math.round(state.water*100);if(pct!==lastProgress){lastProgress=pct;callback('experience-progress',pct);}if(state.water>.01&&!reduced&&data.runtimeActive!==false)busy=true;}
 
   if(cat){const before=cat.position.clone();let turn=0,jumpPhase=null;const home=new T.Vector3(-.65,.73,B+1.14),returning=state.catGoal==='bed';
    if(returning&&cat.position.y>.4&&!jump){state.catGoal=null;catSpeed=0;emit('Кот устраивается на кровати.');}
@@ -208,7 +223,7 @@ function create(T,model,data,callback,reduced=false){
     if(goal){const distance=Math.hypot(cat.position.x-goal.x,cat.position.z-goal.z);repath-=dt;if(repath<=0&&distance>stop&&(!route[routeAt]||route.waitingDoor||!lastCatGoal||Math.hypot(goal.x-lastCatGoal.x,goal.z-lastCatGoal.z)>.30)){lastCatGoal={x:goal.x,z:goal.z};route=pathTo(cat.position,goal);if(data.connected&&route.waitingDoor!==cat.userData.waitingDoor){cat.userData.waitingDoor=route.waitingDoor||null;if(route.waitingDoor)emit('Кот ждёт у закрытой двери. Откройте её, чтобы он прошёл.');}routeAt=0;repath=.65;}
      while(route[routeAt]&&Math.hypot(route[routeAt].x-cat.position.x,route[routeAt].z-cat.position.z)<.025)routeAt++;
      const target=distance>stop?route[routeAt]:null;let desiredSpeed=0;
-     if(target){const dx=target.x-cat.position.x,dz=target.z-cat.position.z,len=Math.hypot(dx,dz),desired=Math.atan2(-dx,-dz);turn=T.MathUtils.euclideanModulo(desired-cat.rotation.y+Math.PI,Math.PI*2)-Math.PI;cat.rotation.y+=turn*(1-Math.exp(-6*dt));desiredSpeed=Math.min(.65,Math.sqrt(Math.max(0,2*1.4*(distance-stop))))*Math.max(.18,1-Math.abs(turn)/Math.PI);catSpeed+=(desiredSpeed-catSpeed)*(1-Math.exp(-(desiredSpeed>catSpeed?4:9)*dt));const step=Math.min(len,dt*catSpeed),nx=cat.position.x+dx/Math.max(len,.0001)*step,nz=cat.position.z+dz/Math.max(len,.0001)*step;if(!data.connected||data.navigation.free(nx,nz,data.navigation.catRadius)){cat.position.x=nx;cat.position.z=nz;}else{route=[];repath=0;catSpeed=0;}}
+     if(target){const dx=target.x-cat.position.x,dz=target.z-cat.position.z,len=Math.hypot(dx,dz),desired=Math.atan2(-dx,-dz);turn=T.MathUtils.euclideanModulo(desired-cat.rotation.y+Math.PI,Math.PI*2)-Math.PI;cat.rotation.y+=turn*(1-Math.exp(-6*dt));desiredSpeed=Math.min(.80,Math.sqrt(Math.max(0,2*1.4*(distance-stop))))*Math.max(.18,1-Math.abs(turn)/Math.PI);catSpeed+=(desiredSpeed-catSpeed)*(1-Math.exp(-(desiredSpeed>catSpeed?4:9)*dt));const step=Math.min(len,dt*catSpeed),nx=cat.position.x+dx/Math.max(len,.0001)*step,nz=cat.position.z+dz/Math.max(len,.0001)*step;if(!data.connected||data.navigation.free(nx,nz,data.navigation.catRadius)){cat.position.x=nx;cat.position.z=nz;}else{route=[];repath=0;catSpeed=0;}}
      else catSpeed*=Math.exp(-12*dt);
      if(returning&&distance<=.12&&!route.waitingDoor){jump={from:cat.position.clone(),to:home,start:clock,up:true};catSpeed=0;route=[];}
     }else catSpeed=0;busy=true;
@@ -225,8 +240,11 @@ function create(T,model,data,callback,reduced=false){
   lastView??={p:new T.Vector3(),q:new T.Quaternion()};
   lastView.p.copy(camera.position);lastView.q.copy(camera.quaternion);
   if(data.connected&&!data.runtimeActive&&handMotion?.room!==room.name){held.visible=petHand.visible=avatar.visible=false;holdingArm?.hide();pettingArm?.hide();return;}
-  const lying=['lie-bed','lie-sofa','bathe','sit-table','sit-bench'].includes(pose),bodyTarget=lying?(transition.transition?Math.max(0,((transition.blend??1)-.35)/.65):1):0;bodyAlpha=reduced?bodyTarget:bodyAlpha+(bodyTarget-bodyAlpha)*Math.min(1,lastDelta*9);if(Math.abs(bodyAlpha-bodyTarget)<.002)bodyAlpha=bodyTarget;avatar.visible=bodyAlpha>.001;avatar.traverse(o=>{if(!o.isMesh)return;let m=o.material;if(!m.userData.bodyFadeMaterial){if(!bodyMaterialClones.has(m)){const clone=m.clone();clone.userData.bodyFadeMaterial=true;clone.transparent=true;bodyMaterialClones.set(m,clone);}o.material=m=bodyMaterialClones.get(m);}m.opacity=bodyAlpha;});bodyBlendState={room:room.name,alpha:bodyAlpha};const m=!data.connected||handMotion?.room===room.name?handMotion:null,t=m?(m.duration?m.elapsed/m.duration:1):0,holdX=.23*Math.min(1,Math.max(.45,(camera.aspect||1.6)/1.35)),holdY=-.23*Math.min(1,Math.max(.72,(camera.aspect||1.6)/1.3)),neutral=cameraPoint(holdX,holdY,-.43),withdraw=cameraPoint(.26,-.68,-.12),leftWithdraw=cameraPoint(-.27,-.68,-.12);
-  held.visible=(!data.connected||data.runtimeActive||m&&['take','pick','return','place','cancel'].includes(m.kind))&&(state.cola==='held'||!!m&&['take','pick','return','place','cancel'].includes(m.kind));heldCan.visible=state.cola==='held';petHand.visible=!!m&&['pet','cancel-pet','open','touch'].includes(m.kind);
+  const lying=['lie-bed','lie-sofa','bathe','sit-table','sit-bench'].includes(pose),bodyTarget=lying?(transition.transition?Math.max(0,((transition.blend??1)-.35)/.65):1):0;bodyAlpha=reduced?bodyTarget:bodyAlpha+(bodyTarget-bodyAlpha)*Math.min(1,lastDelta*9);if(Math.abs(bodyAlpha-bodyTarget)<.002)bodyAlpha=bodyTarget;avatar.visible=bodyAlpha>.001;if(avatar.visible&&paintedBodyAlpha!==bodyAlpha){paintedBodyAlpha=bodyAlpha;avatar.traverse(o=>{if(!o.isMesh)return;let m=o.material;if(!m.userData.bodyFadeMaterial){if(!bodyMaterialClones.has(m)){const clone=m.clone();clone.userData.bodyFadeMaterial=true;clone.transparent=true;bodyMaterialClones.set(m,clone);}o.material=m=bodyMaterialClones.get(m);}m.opacity=bodyAlpha;});}bodyBlendState={room:room.name,alpha:bodyAlpha};const m=!data.connected||handMotion?.room===room.name?handMotion:null,t=m?(m.duration?m.elapsed/m.duration:1):0,grabbing=m&&['take','pick','return','place','cancel'].includes(m.kind);
+  held.visible=(!data.connected||data.runtimeActive||grabbing)&&(state.cola==='held'||!!grabbing);heldCan.visible=state.cola==='held';petHand.visible=!!m&&['pet','cancel-pet','open','touch'].includes(m.kind);
+  if(!held.visible&&!petHand.visible){holdingArm?.hide();pettingArm?.hide();return;}
+  const holdX=.23*Math.min(1,Math.max(.45,(camera.aspect||1.6)/1.35)),holdY=-.23*Math.min(1,Math.max(.72,(camera.aspect||1.6)/1.3));
+  const neutral=cameraPoint(holdX,holdY,-.43),withdraw=cameraPoint(.26,-.68,-.12),leftWithdraw=cameraPoint(-.27,-.68,-.12);
   held.position.copy(neutral);held.quaternion.copy(camera.quaternion);
   const arc=(out,a,b,u,lift=.045)=>{out.lerpVectors(a,b,smooth(u));out.y+=Math.sin(Math.PI*Math.max(0,Math.min(1,u)))**2*lift;};
   if(m&&['take','pick'].includes(m.kind)){if(t<.46){arc(held.position,m.from,m.shelf,t/.46);held.quaternion.slerpQuaternions(m.rotation,new T.Quaternion(),smooth(t/.46));}else{arc(held.position,m.shelf,neutral,(t-.46)/.54);held.quaternion.slerpQuaternions(new T.Quaternion(),camera.quaternion,smooth((t-.46)/.54));}}
@@ -248,7 +266,7 @@ function create(T,model,data,callback,reduced=false){
  function dispose(){dead=true;for(const [original,clone]of bodyMaterialClones){original.dispose();clone.dispose();}bodyMaterialClones.clear();characterFactory?.dispose();if(colaLabel)colaLabel.dispose();}
  if(cat&&state.catFollowing&&cat.position.y>.15&&!jump){const landing=pathTo(cat.position,cat.position)[0];if(landing)jump={from:cat.position.clone(),to:new T.Vector3(landing.x,.006,landing.z),start:clock,up:false};}
  tick(0,0,{pos:new T.Vector3(),pose:'stand'});
- return {handles:n=>handles.has(n),act,tick,afterCamera,poseHeight,dispose,cancelMotion,isBusy:()=>!!handMotion,debug:()=>({root,cat,avatar,water,duck,fridgeDoor,windowHinge,curtains,route,held,heldCan,petHand,motion:handMotion,state:snapshot()}),pathTo};
+ return {handles:n=>handles.has(n),act,tick,afterCamera,poseHeight,dispose,cancelMotion,isBusy:()=>!!handMotion,refreshLighting,debug:()=>({root,cat,avatar,water,duck,fridgeDoor,windowHinge,curtains,route,held,heldCan,petHand,motion:handMotion,state:snapshot()}),pathTo};
 }
 window.ObitaExperience={create,state:snapshot};
 })();
