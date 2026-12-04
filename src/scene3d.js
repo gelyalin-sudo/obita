@@ -100,6 +100,7 @@ let realisticProfile=false,experience=null,poseTransition=null,sceneReady=false;
 let renderer,scene,camera,model,host,observer,frame=0,lastData,focusKey='',theta=.7,phi=.8,distance=13,target,abort;
 let roomVisibility,interiorLights=[],interiorMaterials=[],interiorFill,shadowActors=[],coat;
 let areaSources=[],areaLights=[];
+let walkWarmup;
 let viewportWidth=0,viewportHeight=0,reflectionFrame=0,lightRevision=0,lastLookInput=0,shadowRevision=0;
 let pixelScale=1,frameBudget=0,budgetSamples=0;
 let standReturn=null,paused=false;
@@ -130,7 +131,7 @@ function bedroomEnvironment(light){
  pmrem??=new T.PMREMGenerator(renderer);
  const target=pmrem.fromScene(env,.02,.1,30);env.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});roomEnvironments.set(key,target);return target.texture;
 }
-function disposeModel(){experience?.dispose();experience=null;if(!model)return;const geos=new Set(),mats=new Set();model.traverse(o=>{if(o.isReflector)o.dispose();o.shadow?.map?.dispose();if(o.geometry)geos.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>mats.add(m));});geos.forEach(g=>g.dispose());mats.forEach(m=>m.dispose());scene.remove(model);}
+function disposeModel(){walkWarmup=null;experience?.dispose();experience=null;if(!model)return;const geos=new Set(),mats=new Set();model.traverse(o=>{if(o.isReflector)o.dispose();o.shadow?.map?.dispose();if(o.geometry)geos.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>mats.add(m));});geos.forEach(g=>g.dispose());mats.forEach(m=>m.dispose());scene.remove(model);}
 function canStand(x,z){if(model?.userData.connected)return model.userData.navigation.free(x,z,.13);return !!walkBounds&&x>=walkBounds.minX&&x<=walkBounds.maxX&&z>=walkBounds.minZ&&z<=walkBounds.maxZ&&!obstacles.some(o=>o.object.userData.blocksWalk?o.object.userData.blocksWalk(x,z,.13):x>o.box.min.x-.13&&x<o.box.max.x+.13&&z>o.box.min.z-.13&&z<o.box.max.z+.13);}
 function findSpawn(bounds,blocks){if(model?.userData.connected){const nav=model.userData.navigation,active=experience?.activeRoom()||lastData.focus,room=model.userData.roomGroups.find(r=>r.name===active)||model.userData.roomGroups[0],reference=walkPos||room.localToWorld(new T.Vector3(room.userData.preferredSpawn.x,1.62,room.userData.preferredSpawn.z));const entry=room.localToWorld(new T.Vector3(room.userData.preferredSpawn.x,1.62,room.userData.preferredSpawn.z));return nav.nearest(reference,.13,active,entry)||nav.nearest(reference,.13);}
  const center=new T.Vector3((bounds.minX+bounds.maxX)/2,1.62,(bounds.minZ+bounds.maxZ)/2),candidates=[];for(let x=bounds.minX+.1;x<bounds.maxX;x+=.16)for(let z=bounds.minZ+.1;z<bounds.maxZ;z+=.16){if(!blocks.some(o=>x>o.box.min.x-.14&&x<o.box.max.x+.14&&z>o.box.min.z-.14&&z<o.box.max.z+.14))candidates.push({x,z,score:Math.hypot(x-center.x,z-center.z)});}candidates.sort((a,b)=>a.score-b.score);if(candidates[0]){center.x=candidates[0].x;center.z=candidates[0].z;}return center;}
@@ -190,7 +191,7 @@ function sampleFrameBudget(elapsed){
  else if(frameBudget<19)pixelScale=Math.min(1,pixelScale+.05);
  budgetSamples=0;
 }
-function tick(now){frame=0;if(!host||!renderer||document.hidden)return;if(paused){draw(now);lastTime=0;return;}const dt=Math.min(.10,(now-(lastTime||now))/1000);lastTime=now;
+function tick(now){frame=0;if(!host||!renderer||document.hidden)return;if(walkWarmup){prepareWalkFrame(now);schedule();return;}if(paused){draw(now);lastTime=0;return;}const dt=Math.min(.10,(now-(lastTime||now))/1000);lastTime=now;
  sampleFrameBudget(dt*1000);
  if(lastData.walk&&keys.size&&walkPos&&!poseTransition&&!experience?.isBusy()){if(pose!=='stand'&&experience){action('stand');return;}if(pose!=='stand'){pose='stand';walkPos=findSpawn(walkBounds,obstacles);}let forward=(keys.has('forward')?1:0)-(keys.has('back')?1:0),side=(keys.has('right')?1:0)-(keys.has('left')?1:0);const length=Math.hypot(forward,side)||1,speed=2.25*dt/length,dx=(Math.sin(walkYaw)*forward+Math.cos(walkYaw)*side)*speed,dz=(-Math.cos(walkYaw)*forward+Math.sin(walkYaw)*side)*speed;const steps=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.025));for(let i=0;i<steps;i++){if(canStand(walkPos.x+dx/steps,walkPos.z))walkPos.x+=dx/steps;if(canStand(walkPos.x,walkPos.z+dz/steps))walkPos.z+=dz/steps;}}
  if(poseTransition)poseTransition.elapsed=Math.min(poseTransition.duration,poseTransition.elapsed+dt);
@@ -247,6 +248,7 @@ function prepareWalkRendering(){
   const reflectedPosition=new T.Vector3(),reflectedRotation=new T.Quaternion();
   mirror.camera.layers.mask=roomVisibility?.maskFor(room.name)??1;
   mirror.onBeforeRender=function(...args){
+   if(walkWarmup)return;
    const now=performance.now();
    const view=args[2],movingView=keys.size>0||now-lastLookInput<150;
    const changedView=reflectedPosition.distanceToSquared(view.position)>.0001||Math.abs(reflectedRotation.dot(view.quaternion))<.99996;
@@ -263,6 +265,81 @@ function prepareWalkRendering(){
     for(const item of visibleMirrors)item.visible=true;
    }
   };
+ }
+}
+
+function queueWalkPreparation(){
+ const textures=new Set();
+ const meshes=[],mirrors=[];
+ model.traverseVisible(object=>{
+  if(object.geometry&&object.frustumCulled)meshes.push(object);
+  if(object.isReflector){mirrors.push(object);return;}
+  if(!object.material)return;
+  for(const material of Array.isArray(object.material)?object.material:[object.material]){
+   for(const value of Object.values(material)){
+    if(value?.isTexture&&!value.isRenderTargetTexture)textures.add(value);
+   }
+  }
+ });
+ walkWarmup={
+  textures,meshes,mirrors,viewport:new T.Vector4(),camera:camera.clone(),
+  rooms:[...model.userData.roomGroups],deadline:performance.now()+5000,
+ };
+}
+
+function prepareWalkFrame(now){
+ const prep=walkWarmup;
+ const start=performance.now();
+ for(const texture of prep.textures){
+  if(!texture.image)continue;
+  renderer.initTexture(texture);
+  prep.textures.delete(texture);
+  if(performance.now()-start>=6)return;
+ }
+ if(prep.textures.size&&now<prep.deadline)return;
+ const room=prep.rooms.shift();
+ if(!room){walkWarmup=null;return;}
+
+ // Draw the whole room behind the loading overlay. This uploads geometry and
+ // links the actual screen and reflection shaders, including unseen surfaces.
+ const view=prep.camera;
+ view.position.setFromMatrixPosition(room.matrixWorld);
+ view.position.y=1.42;
+ view.lookAt(view.position.x,view.position.y,view.position.z-1);
+ view.layers.mask=roomVisibility.maskFor(room.name);
+ const shadowAuto=renderer.shadowMap.autoUpdate;
+ renderer.getViewport(prep.viewport);
+ for(const mesh of prep.meshes)mesh.frustumCulled=false;
+ try{
+  for(const entry of interiorLights){
+   if(entry.practical)entry.object.castShadow=entry.room===room;
+   if(entry.room===room){
+    entry.object.shadow.needsUpdate=true;
+    entry.updated=now;
+    entry.revision=shadowRevision;
+   }
+  }
+  renderer.setViewport(0,0,2,2);
+  renderer.render(scene,view);
+  renderer.shadowMap.autoUpdate=false;
+  for(const mirror of prep.mirrors){
+   if(!mirror.layers.test(view.layers))continue;
+   const target=mirror.getRenderTarget(),viewport=target.viewport.clone();
+   mirror.visible=false;
+   try{
+    target.viewport.set(0,0,2,2);
+    renderer.setRenderTarget(target);
+    renderer.render(scene,view);
+   }finally{
+    target.viewport.copy(viewport);
+    mirror.visible=true;
+   }
+  }
+ }finally{
+  renderer.setRenderTarget(null);
+  renderer.setViewport(prep.viewport);
+  renderer.shadowMap.autoUpdate=shadowAuto;
+  for(const mesh of prep.meshes)mesh.frustumCulled=true;
  }
 }
 
@@ -301,7 +378,7 @@ function refreshInteriorShadows(now){
   const {object,room,practical}=entry;
   if(practical)object.castShadow=!roomVisibility||room.name===active;
   if(!object.castShadow||object.intensity===0||(roomVisibility&&!roomVisibility.has(room.name)))continue;
-  if(!object.shadow.map||(entry.revision!==shadowRevision&&!movingView&&now-entry.updated>320)){
+  if(!movingView&&(!object.shadow.map||(entry.revision!==shadowRevision&&now-entry.updated>320))){
    if(!next||entry.updated<next.updated)next=entry;
   }
  }
@@ -323,7 +400,6 @@ function draw(now=performance.now()){if(!host||!renderer)return;const w=viewport
   coat.geometry.setDrawRange(0,nearby?full:Math.floor(full/36)*9);
  }
  refreshInteriorShadows(now);
- if(roomVisibility&&!sceneReady)renderer.compile(scene,camera);
  reflectionFrame++;const renderStart=performance.now();renderer.render(scene,camera);if(qaLightStart){qaLightMs=performance.now()-qaLightStart;qaLightStart=0;}if(!sceneReady){sceneReady=true;callback('scene-ready');}qaRenderMs=performance.now()-renderStart;qaReadout(now);
 }
 function schedule(){if(!frame)frame=requestAnimationFrame(tick);}
@@ -359,6 +435,7 @@ function setLighting(mode){
  lastData={...lastData,light:mode};
  applyInteriorLighting(mode);
  lightRevision++;
+ if(walkWarmup)queueWalkPreparation();
  schedule();
  return true;
 }
@@ -379,6 +456,7 @@ function update(data){
  if(data.ufa)window.ApartmentLayout?.apply(T,model);
  lightScene(data);
  prepareWalkRendering();
+ if(roomVisibility)queueWalkPreparation();
  const key=String(data.ufa)+'|'+String(data.walk)+'|'+(model.userData.connected?'whole-apartment':data.focus)+'|'+data.rooms.map(r=>r.id).join(',');if(key!==focusKey)poseTransition=null;if(data.walk)setupWalking(key!==focusKey);else if(key!==focusKey)reset();focusKey=key;modelSignature=signature;schedule();}
 function applyInteriorLighting(mode){
  const day=mode==='day',off=mode==='off';
