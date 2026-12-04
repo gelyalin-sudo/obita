@@ -1,5 +1,6 @@
 /* One persistent apartment, approximate measured-area shell, world-space navigation. */
 (function(){'use strict';
+const catRadius=.15;
 function build(T,data,texture){
  const root=new T.Group();root.name='connected-ufa';const front=19.55/3.5/2,hallDepth=8.95/3.5,hallZ=front+.12+hallDepth/2;
  const definitions=[{type:'living',w:3.5,d:19.55/3.5,x:0,z:0,yaw:0},{type:'kitchen',w:2.3,d:9.82/2.3,x:3.02,z:front-9.82/2.3/2,yaw:0},{type:'hall',w:3.5,d:hallDepth,x:2.2,z:hallZ,yaw:0},{type:'bath',w:1.8,d:4.22/1.8,x:.45-.12-4.22/1.8/2,z:hallZ,yaw:Math.PI/2}];
@@ -22,7 +23,7 @@ function build(T,data,texture){
  const bounds={minX:Math.min(...floors.map(f=>f.minX)),maxX:Math.max(...floors.map(f=>f.maxX)),minZ:Math.min(...floors.map(f=>f.minZ)),maxZ:Math.max(...floors.map(f=>f.maxZ))};
  root.userData={ufa:true,connected:true,provisionalDimensions:true,rooms:4,floors,portals,bounds,roomGroups:rooms};window.ApartmentLayout?.apply(T,root);return root;
 }
-function navigation(T,model){const {floors,portals,bounds,roomGroups}=model.userData;let objects=[],gridCache=null;
+function navigation(T,model){const {floors,portals,bounds,roomGroups}=model.userData;const bathroom=roomGroups.find(room=>room.userData.type==='bath')?.name;let objects=[],gridCache=null;
  function refresh(){gridCache=null;model.updateMatrixWorld(true);objects=[];model.traverse(o=>{if(o.userData.furniture&&!['rug','divider','mirror'].includes(o.userData.furniture))objects.push({key:o.userData.furniture,object:o,box:new T.Box3().setFromObject(o)});});}
  function obstacleUpdate(){for(const o of objects)if(o.object.userData.dynamicCollision)o.box.setFromObject(o.object);}
  function contains(f,x,z,m=0){return x>=f.minX+m&&x<=f.maxX-m&&z>=f.minZ+m&&z<=f.maxZ-m;}
@@ -36,8 +37,13 @@ function navigation(T,model){const {floors,portals,bounds,roomGroups}=model.user
  let best=null,dist=Infinity;for(let i=0;i<nodes.length;i++){const n=nodes[i];if(!n.ok||reachable&&!reachable.has(i))continue;const d=(n.x-point.x)**2+(n.z-point.z)**2;if(d<dist){dist=d;best=new T.Vector3(n.x,1.62,n.z);}}return best;
  }
 
- function path(from,to,r=.18){obstacleUpdate();const step=.12,nx=Math.ceil((bounds.maxX-bounds.minX)/step)+1,nz=Math.ceil((bounds.maxZ-bounds.minZ)/step)+1,prev=new Map();const stamp=[r,...portals.map(p=>p.door?.state.angle??0),...objects.filter(o=>o.object.userData.dynamicCollision).flatMap(o=>[o.box.min.x,o.box.max.x,o.box.min.z,o.box.max.z])].map(v=>Number(v).toFixed(4)).join('|');if(gridCache?.stamp!==stamp){const nodes=[];for(let iz=0;iz<nz;iz++)for(let ix=0;ix<nx;ix++){const x=bounds.minX+ix*step,z=bounds.minZ+iz*step;nodes.push({x,z,ix,iz,ok:free(x,z,r)});}gridCache={stamp,nodes};}const nodes=gridCache.nodes;let a=-1,b=-1,da=Infinity,db=Infinity;nodes.forEach((n,id)=>{if(!n.ok)return;const d1=(n.x-from.x)**2+(n.z-from.z)**2,d2=(n.x-to.x)**2+(n.z-to.z)**2;if(d1<da){da=d1;a=id;}if(d2<db){db=d2;b=id;}});if(a<0||b<0)return[];const queue=[a];prev.set(a,-1);for(let q=0;q<queue.length;q++){const i=queue[q];if(i===b)break;const n=nodes[i];for(const [dx,dz]of [[1,0],[-1,0],[0,1],[0,-1]]){const xx=n.ix+dx,zz=n.iz+dz,j=zz*nx+xx;if(xx<0||zz<0||xx>=nx||zz>=nz||prev.has(j)||!nodes[j].ok)continue;const v=nodes[j];if(!free((n.x+v.x)/2,(n.z+v.z)/2,r))continue;prev.set(j,i);queue.push(j);}}let waitingDoor=null;if(!prev.has(b)){const startRoom=roomAt(from.x,from.z),endRoom=roomAt(to.x,to.z),queueRooms=[{id:startRoom,via:[]}],seen=new Set([startRoom]);let gates=[];for(const item of queueRooms){if(item.id===endRoom){gates=item.via;break;}for(const p of portals){const next=p.from===item.id?p.to:p.to===item.id?p.from:null;if(next&&!seen.has(next)){seen.add(next);queueRooms.push({id:next,via:[...item.via,p]});}}}const closed=gates.find(p=>p.door&&p.door.state.angle>=-1.35);if(!closed)return[];waitingDoor=closed.from;let best=Infinity;for(const id of prev.keys()){const n=nodes[id],d=(n.x-closed.x)**2+(n.z-closed.z)**2;if(d<best){best=d;b=id;}}}const out=[];for(let i=b;i!==-1;i=prev.get(i))out.push({x:nodes[i].x,z:nodes[i].z});out.reverse();out.waitingDoor=waitingDoor;return out;}
- refresh();return {free,roomAt,nearest,path,refresh,obstacleUpdate,bounds,objects:()=>objects};
+ function path(from,to,r=catRadius){
+  obstacleUpdate();
+  const startRoom=roomAt(from.x,from.z),endRoom=roomAt(to.x,to.z);
+  // The aisle between the toilet and washer is narrower than the regular grid spacing.
+  const step=startRoom===bathroom||endRoom===bathroom ? .08 : .12;
+  const nx=Math.ceil((bounds.maxX-bounds.minX)/step)+1,nz=Math.ceil((bounds.maxZ-bounds.minZ)/step)+1,prev=new Map();const stamp=[r,step,...portals.map(p=>p.door?.state.angle??0),...objects.filter(o=>o.object.userData.dynamicCollision).flatMap(o=>[o.box.min.x,o.box.max.x,o.box.min.z,o.box.max.z])].map(v=>Number(v).toFixed(4)).join('|');if(gridCache?.stamp!==stamp){const nodes=[];for(let iz=0;iz<nz;iz++)for(let ix=0;ix<nx;ix++){const x=bounds.minX+ix*step,z=bounds.minZ+iz*step;nodes.push({x,z,ix,iz,ok:free(x,z,r)});}gridCache={stamp,nodes};}const nodes=gridCache.nodes;let a=-1,b=-1,da=Infinity,db=Infinity;nodes.forEach((n,id)=>{if(!n.ok)return;const d1=(n.x-from.x)**2+(n.z-from.z)**2,d2=(n.x-to.x)**2+(n.z-to.z)**2;if(d1<da){da=d1;a=id;}if(d2<db){db=d2;b=id;}});if(a<0||b<0)return[];const queue=[a];prev.set(a,-1);for(let q=0;q<queue.length;q++){const i=queue[q];if(i===b)break;const n=nodes[i];for(const [dx,dz]of [[1,0],[-1,0],[0,1],[0,-1]]){const xx=n.ix+dx,zz=n.iz+dz,j=zz*nx+xx;if(xx<0||zz<0||xx>=nx||zz>=nz||prev.has(j)||!nodes[j].ok)continue;const v=nodes[j];if(!free((n.x+v.x)/2,(n.z+v.z)/2,r))continue;prev.set(j,i);queue.push(j);}}let waitingDoor=null;if(!prev.has(b)){const queueRooms=[{id:startRoom,via:[]}],seen=new Set([startRoom]);let gates=[];for(const item of queueRooms){if(item.id===endRoom){gates=item.via;break;}for(const p of portals){const next=p.from===item.id?p.to:p.to===item.id?p.from:null;if(next&&!seen.has(next)){seen.add(next);queueRooms.push({id:next,via:[...item.via,p]});}}}const closed=gates.find(p=>p.door&&p.door.state.angle>=-1.35);if(!closed)return[];waitingDoor=closed.from;let best=Infinity;for(const id of prev.keys()){const n=nodes[id],d=(n.x-closed.x)**2+(n.z-closed.z)**2;if(d<best){best=d;b=id;}}}const out=[];for(let i=b;i!==-1;i=prev.get(i))out.push({x:nodes[i].x,z:nodes[i].z});out.reverse();out.waitingDoor=waitingDoor;return out;}
+ refresh();return {free,roomAt,nearest,path,refresh,obstacleUpdate,bounds,catRadius,objects:()=>objects};
 }
 function experience(T,model,data,callback,reduced){const nav=navigation(T,model),rooms=model.userData.roomGroups;model.userData.navigation=nav;let active=data.focus||rooms[0].name,notified=null,owner=null;const entries=[];
  for(const room of rooms){const roomData={...data,focus:room.name,connected:true,runtimeActive:room.name===active,catOwner:room.userData.type==='living',globalTick:room.userData.type==='bath',navigation:nav};const proxy={children:[room],updateMatrixWorld:force=>model.updateMatrixWorld(force)};const runtime=window.ObitaExperience.create(T,proxy,roomData,(a,v)=>callback(a,v),reduced);const e={room,data:roomData,runtime,camera:new T.PerspectiveCamera()};entries.push(e);if(roomData.catOwner)owner=e;}
@@ -49,5 +55,43 @@ function experience(T,model,data,callback,reduced){const nav=navigation(T,model)
  function afterCamera(camera,pose,blend){for(const e of entries){const inverse=e.room.getWorldQuaternion(new T.Quaternion()).invert();e.camera.position.copy(e.room.worldToLocal(camera.position.clone()));e.camera.quaternion.copy(inverse.multiply(camera.quaternion));e.runtime.afterCamera(e.camera,e.data.runtimeActive?pose:'stand',blend);}doors?.afterCamera(camera);}
  return {handles:n=>n==='door-nearest'||n.startsWith('door:')||entries[0].runtime.handles(n),act,tick,afterCamera,poseHeight:pose=>entries.find(e=>e.data.runtimeActive)?.runtime.poseHeight(pose),isBusy:()=>doors?.isBusy()||entries[0].runtime.isBusy(),cancelMotion:()=>{doors?.cancel();const motion=window.ObitaExperience.state().interaction;if(motion)entries.find(e=>e.runtime.debug().motion?.room===e.room.name)?.runtime.cancelMotion();},dispose:()=>{doors?.dispose();entries.forEach(e=>e.runtime.dispose());},activeRoom:()=>active,debug:()=>({entries,owner,nav,active,doors}),navigation:nav};
 }
-window.ConnectedApartment={build,navigation,experience};
+// A room can only be seen through a doorway. Keep the current room and any
+// neighbors reached through doorways in the camera frustum.
+function roomVisibility(T,model,camera){
+ const {portals,roomGroups,navigation}=model.userData;
+ const frustum=new T.Frustum(),viewProjection=new T.Matrix4(),seen=new Set();
+ const masks=new Map();
+ const sharedActors=[model.getObjectByName('cat')];
+ for(const [index,room] of roomGroups.entries()){
+  const layer=index+1;
+  masks.set(room.name,1<<layer);
+  // Keep the lights on the common layer so passing a doorway doesn't recompile shaders.
+  room.traverse(object=>{
+   if(object.geometry)object.layers.set(layer);
+   if(object.userData.firstPerson)sharedActors.push(object);
+  });
+ }
+ // Hands follow the camera even when their animation belongs to another room.
+ for(const actor of sharedActors)actor?.traverse(object=>object.layers.set(0));
+ const doors=portals.map(portal=>{
+  const x=Math.abs(Math.cos(portal.yaw))*.55+Math.abs(Math.sin(portal.yaw))*.30;
+  const z=Math.abs(Math.sin(portal.yaw))*.55+Math.abs(Math.cos(portal.yaw))*.30;
+  return {portal,opening:new T.Box3(new T.Vector3(portal.x-x,-.12,portal.z-z),new T.Vector3(portal.x+x,2.36,portal.z+z))};
+ });
+ function apply(active){
+  frustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  seen.clear();seen.add(navigation.roomAt(camera.position.x,camera.position.z,active));
+  for(let size=0;size!==seen.size;){
+   size=seen.size;
+   for(const {portal,opening} of doors){
+    if(seen.has(portal.from)===seen.has(portal.to))continue;
+    if(frustum.intersectsBox(opening)||opening.containsPoint(camera.position)){seen.add(portal.from);seen.add(portal.to);}
+   }
+  }
+  camera.layers.mask=1;
+  for(const room of seen)camera.layers.mask|=masks.get(room)||0;
+ }
+ return {apply,has:room=>seen.has(room),allLayers:(1<<(roomGroups.length+1))-1};
+}
+window.ConnectedApartment={build,navigation,experience,roomVisibility};
 })();

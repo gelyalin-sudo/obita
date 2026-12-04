@@ -107,7 +107,7 @@ const coatPosition=new T.Vector3();
 // Opt-in local diagnostics are rendered in the page for browser QA.
 const qaEnabled=typeof location!=='undefined'&&new URLSearchParams(location.search).has('qa');
 let qaLifeMs=0,qaDrawMs=0,qaRenderMs=0;let qaLast=0,qaPaint=0,qaFrames=[],qaBadCat=0,qaContactMax=0;
-function qaReadout(now){if(!qaEnabled||!lastData.walk)return;const gap=now-qaLast;qaLast=now;if(gap>0&&gap<500)qaFrames.push(gap);if(qaFrames.length>120)qaFrames.shift();const d=experience?.debug?.(),cat=d?.owner?.runtime.debug().cat,door=d?.doors?.debug(),g=door?.gesture;if(cat&&cat.position.y<.1&&!d.nav.free(cat.position.x,cat.position.z,.17))qaBadCat++;if(g&&g.elapsed/g.duration>=.25&&g.elapsed/g.duration<.48){const target=door.doors.find(x=>x.id===g.id).handles[g.handle].getWorldPosition(new T.Vector3());qaContactMax=Math.max(qaContactMax,door.hand.position.distanceTo(target));}if(now-qaPaint<250)return;qaPaint=now;let el=host.parentElement.querySelector('#qa-readout');if(!el){el=document.createElement('output');el.id='qa-readout';el.className='qa-readout';el.setAttribute('aria-label','Диагностика прогулки');host.parentElement.appendChild(el);}const n=v=>v?.toFixed(2),f=qaFrames.length?1000/(qaFrames.reduce((a,b)=>a+b,0)/qaFrames.length):0;el.textContent=`QA · ${f.toFixed(1)} FPS · ${renderer.info.render.triangles} triangles
+function qaReadout(now){if(!qaEnabled||!lastData.walk)return;const gap=now-qaLast;qaLast=now;if(gap>0&&gap<500)qaFrames.push(gap);if(qaFrames.length>120)qaFrames.shift();const d=experience?.debug?.(),cat=d?.owner?.runtime.debug().cat,door=d?.doors?.debug(),g=door?.gesture;if(cat&&cat.position.y<.1&&!d.nav.free(cat.position.x,cat.position.z,d.nav.catRadius))qaBadCat++;if(g&&g.elapsed/g.duration>=.25&&g.elapsed/g.duration<.48){const target=door.doors.find(x=>x.id===g.id).handles[g.handle].getWorldPosition(new T.Vector3());qaContactMax=Math.max(qaContactMax,door.hand.position.distanceTo(target));}if(now-qaPaint<250)return;qaPaint=now;let el=host.parentElement.querySelector('#qa-readout');if(!el){el=document.createElement('output');el.id='qa-readout';el.className='qa-readout';el.setAttribute('aria-label','Диагностика прогулки');host.parentElement.appendChild(el);}const n=v=>v?.toFixed(2),f=qaFrames.length?1000/(qaFrames.reduce((a,b)=>a+b,0)/qaFrames.length):0;el.textContent=`QA · ${f.toFixed(1)} FPS · ${renderer.info.render.triangles} triangles
 ${renderer.info.render.calls} draw calls · ${Math.round(renderer.getPixelRatio()*100)}% render scale
 CPU life ${qaLifeMs.toFixed(1)} / draw ${qaDrawMs.toFixed(1)} / render ${qaRenderMs.toFixed(1)} ms
 Viewer ${n(walkPos.x)}, ${n(walkPos.z)} · yaw ${n(walkYaw)} · ${pose}
@@ -191,47 +191,9 @@ function tick(now){frame=0;if(!host||!renderer||document.hidden)return;if(paused
  if(poseTransition)poseTransition.elapsed=Math.min(poseTransition.duration,poseTransition.elapsed+dt);
  const lifeStart=performance.now();const lifeBusy=lastData.walk&&experience?.tick(dt,now,{pos:walkPos,pose,yaw:walkYaw});for(const ob of obstacles)if(ob.object.userData.dynamicCollision)ob.box.setFromObject(ob.object);qaLifeMs=performance.now()-lifeStart;const drawStart=performance.now();draw(now);qaDrawMs=performance.now()-drawStart;if(keys.size||jumpStart||lifeBusy||poseTransition)schedule();else lastTime=0;
 }
-// A room can only be seen through a doorway. Keep the current room and any
-// neighbors reached through doorways in the camera frustum.
-function makeRoomVisibility(data){
- const {portals,roomGroups,navigation}=data;
- const frustum=new T.Frustum(),viewProjection=new T.Matrix4(),seen=new Set();
- const masks=new Map();
- const sharedActors=[model.getObjectByName('cat')];
- for(const [index,room] of roomGroups.entries()){
-  const layer=index+1;
-  masks.set(room.name,1<<layer);
-  // Keep the lights on the common layer so passing a doorway doesn't recompile shaders.
-  room.traverse(object=>{
-   if(object.geometry)object.layers.set(layer);
-   if(object.userData.firstPerson)sharedActors.push(object);
-  });
- }
- // Hands follow the camera even when their animation belongs to another room.
- for(const actor of sharedActors)actor?.traverse(object=>object.layers.set(0));
- const doors=portals.map(portal=>{
-  const x=Math.abs(Math.cos(portal.yaw))*.55+Math.abs(Math.sin(portal.yaw))*.30;
-  const z=Math.abs(Math.sin(portal.yaw))*.55+Math.abs(Math.cos(portal.yaw))*.30;
-  return {portal,opening:new T.Box3(new T.Vector3(portal.x-x,-.12,portal.z-z),new T.Vector3(portal.x+x,2.36,portal.z+z))};
- });
- function apply(active){
-  frustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
-  seen.clear();seen.add(navigation.roomAt(camera.position.x,camera.position.z,active));
-  for(let size=0;size!==seen.size;){
-   size=seen.size;
-   for(const {portal,opening} of doors){
-    if(seen.has(portal.from)===seen.has(portal.to))continue;
-    if(frustum.intersectsBox(opening)||opening.containsPoint(camera.position)){seen.add(portal.from);seen.add(portal.to);}
-   }
-  }
-  camera.layers.mask=1;
-  for(const room of seen)camera.layers.mask|=masks.get(room)||0;
- }
- return {apply,has:room=>seen.has(room),allLayers:(1<<(roomGroups.length+1))-1};
-}
 function prepareWalkRendering(){
  camera.layers.set(0);
- roomVisibility=model.userData.connected?makeRoomVisibility(model.userData):null;
+ roomVisibility=model.userData.connected?window.ConnectedApartment.roomVisibility(T,model,camera):null;
  const mirrors=[];interiorLights=[];coat=null;
  model.traverse(object=>{
   if(lastData.walk&&object.geometry?.walkIndex){object.geometry.setIndex(object.geometry.walkIndex);delete object.geometry.walkIndex;}
