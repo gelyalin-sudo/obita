@@ -55,6 +55,6 @@ function apply(T,root){
  root.userData.layoutClearances=true;root.updateMatrixWorld(true);
  }
  const nav=root.userData.navigation,cat=root.getObjectByName('cat');
- if(nav&&!root.userData.layoutActorsSettled){nav.refresh();if(cat&&cat.position.y<.15&&!nav.free(cat.position.x,cat.position.z,.18)){const safe=nav.nearest(cat.position,.18,nav.roomAt(cat.position.x,cat.position.z));if(safe)cat.position.set(safe.x,.02,safe.z);}root.userData.layoutActorsSettled=true;}
+ if(nav&&!root.userData.layoutActorsSettled){nav.refresh();if(cat&&cat.position.y<.15&&!nav.free(cat.position.x,cat.position.z,nav.catRadius)){const safe=nav.nearest(cat.position,nav.catRadius,nav.roomAt(cat.position.x,cat.position.z));if(safe)cat.position.set(safe.x,.02,safe.z);}root.userData.layoutActorsSettled=true;}
 }
 window.ApartmentLayout={apply};})();
