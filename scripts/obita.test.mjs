@@ -23,7 +23,7 @@ function apartment() {
   const browser = createContext({ atob, performance, console });
   browser.window = browser;
   for (const script of scripts) script.runInContext(browser);
-  const { THREE, ConnectedApartment, ObitaExperience } = browser;
+  const { THREE, ConnectedApartment, ObitaExperience, InteriorSurfaces } = browser;
   const data = {
     rooms,
     focus: rooms[0].id,
@@ -43,7 +43,7 @@ function apartment() {
     time += 1 / 60;
     experience.tick(1 / 60, time * 1000, viewer);
   };
-  return { THREE, ConnectedApartment, ObitaExperience, model, experience, nav, owner, build, tick };
+  return { THREE, ConnectedApartment, ObitaExperience, InteriorSurfaces, model, experience, nav, owner, tick };
 }
 
 test('the cat follows the player into the bathroom and back to the kitchen', () => {
@@ -72,6 +72,9 @@ test('the petting hand and sleeve follow the camera in all four rooms', async t 
   const { cat, petHand, root } = owner.runtime.debug();
   const camera = new THREE.PerspectiveCamera(52, 1.2, .035, 200);
   const roomVisibility = ConnectedApartment.roomVisibility(THREE, model, camera);
+  model.updateMatrixWorld(true);
+  ConnectedApartment.batchStaticMeshes(THREE, model);
+  assert.ok(model.getObjectByName('static-room-batch'));
   const meshCount = actor => {
     let count = 0;
     actor.traverseVisible(object => {
@@ -136,23 +139,35 @@ test('the kitchen passage stays open and the fridge responds from across the kit
   }
 });
 
-test('evening and off modes switch the lighting in each room', () => {
-  const { build } = apartment();
+test('all light modes reuse the room geometry and its lights', () => {
+  const { model, experience, InteriorSurfaces, owner, tick, THREE } = apartment();
   const names = ['bedroom-ceiling-strip', 'kitchen-worktop-strip', 'hall-floor-strip', 'bath-floor-strip'];
-  for (const mode of ['evening', 'off']) {
-    const model = build(mode);
-    for (const [index, name] of names.entries()) {
-      const room = model.userData.roomGroups[index];
-      const strip = room.getObjectByName(name);
-      assert.ok(strip, name);
-      const light = room.getObjectByName(index === 0 ? 'cove-ceiling-wash' : `${name}-light`);
-      if (mode === 'off') {
-        assert.equal(strip.material.emissiveIntensity, 0, name);
-        assert.equal(light, undefined, name);
-      } else {
-        assert.ok(strip.material.emissiveIntensity > 1, name);
-        assert.ok(light && light.intensity > 1, name);
-      }
+  const accents = model.userData.roomGroups.map((room, index) => {
+    const name = names[index];
+    const strip = room.getObjectByName(name);
+    const light = room.getObjectByName(index === 0 ? 'cove-ceiling-wash' : `${name}-light`);
+    assert.ok(strip, name);
+    assert.ok(light, name);
+    return { room, strip, light, geometry: strip.geometry, material: strip.material };
+  });
+  const sun = model.getObjectByName('window-sun');
+  const pinkCove = model.getObjectByName('bath-pink-cove');
+  const cat = owner.runtime.debug().cat;
+  const viewer = { pos: new THREE.Vector3(.65, 1.62, 2.05), pose: 'stand', yaw: 0 };
+  for (const mode of ['evening', 'color', 'off', 'day']) {
+    for (const { room } of accents) InteriorSurfaces.setLighting(room, mode);
+    experience.refreshLighting();
+    tick(viewer);
+    assert.equal(owner.runtime.debug().cat, cat);
+    assert.equal(pinkCove.intensity, mode === 'color' ? 7 : 0);
+    assert.ok(mode === 'day' ? sun.intensity > 0 : sun.intensity === 0);
+    for (const { room, strip, light, geometry, material } of accents) {
+      assert.equal(room.getObjectByName(strip.name), strip);
+      assert.equal(room.getObjectByName(light.name), light);
+      assert.equal(strip.geometry, geometry);
+      assert.equal(strip.material, material);
+      assert.ok(mode === 'off' ? material.emissiveIntensity === 0 : material.emissiveIntensity > 0, strip.name);
+      assert.ok(mode === 'off' ? light.intensity === 0 : mode === 'day' || light.intensity > 1, light.name);
     }
   }
 });
