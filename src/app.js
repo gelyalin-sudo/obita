@@ -84,19 +84,56 @@ function furnitureRoom(){return selectedRooms().find(r=>r.id===activeSpace)||sel
 function furniturePanel(){const r=furnitureRoom();if(!r)return '<h2>Мебель</h2><p>Сначала выберите помещение во вкладке «Квартира».</p>';const cfg=brief.furniture?.[r.id]||{},keys=furnitureKeys(r.type);return `<h2>Что будет в комнате?</h2><p class="panel-help">Добавляйте и убирайте предметы — результат сразу виден справа.</p><label class="field">Помещение<select id="furniture-room">${selectedRooms().map(x=>`<option value="${x.id}" ${x.id===r.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label><div class="furniture-toggles">${keys.map(k=>`<button class="furniture-toggle ${cfg[k]!==false?'active':''}" data-action="furniture-toggle" data-room="${r.id}" data-key="${k}" aria-pressed="${cfg[k]!==false}"><span>${furnitureNames[k]}</span><span class="toggle-track"><i></i></span></button>`).join('')}</div>${keys.includes('sofa')?`<h3>Какой диван?</h3><div class="chips">${[['straight','Прямой'],['corner','С шезлонгом']].map(([k,n])=>`<button class="chip ${(cfg.sofaShape||'straight')===k?'active':''}" data-action="furniture-variant" data-room="${r.id}" data-key="sofaShape" data-value="${k}">${n}</button>`).join('')}</div>`:''}${['living','bedroom','child','studio','other'].includes(r.type)?`<h3>Форма столика</h3><div class="chips">${[['round','Круглый'],['rect','Прямоугольный']].map(([k,n])=>`<button class="chip ${(cfg.tableShape||'round')===k?'active':''}" data-action="furniture-variant" data-room="${r.id}" data-key="tableShape" data-value="${k}">${n}</button>`).join('')}</div>`:''}<p class="notice">Мебель в 3D — объёмные эскизы. Они показывают сочетания и формы, а не точные модели из магазина. Изменения здесь не пересчитывают смету демоквартиры.</p><button class="text-btn" data-action="preview-mode" data-mode="catalog">Посмотреть реальные товары ↗</button>`;}
 function isConnectedWalk(){return walkMode&&projectMode==='ufa'&&styleFor().id==='classic'&&brief.spaces.length===4&&brief.spaces.every((r,i)=>r.id==='space-ufa-'+i&&r.type===['living','kitchen','hall','bath'][i]&&r.selected!==false&&Math.abs(Number(r.area)-[19.55,9.82,8.95,4.22][i])<.01);}
 function threeData(){return {connected:isConnectedWalk(),ufa:projectMode==='ufa'&&styleFor().id==='classic'&&brief.spaces.length===4&&brief.spaces.every((r,i)=>r.id==='space-ufa-'+i&&r.type===['living','kitchen','hall','bath'][i]),palette:brief.palette,rooms:planRects(),colors:chosenColors(),style:styleFor().id,light:sceneLight,focus:sceneFocus,furniture:brief.furniture||{},walk:walkMode};}
+function decodeLightmapUV(buffer){
+ const header=new DataView(buffer);
+ if(buffer.byteLength<8||header.getUint32(0)!==0x55565031)throw new Error('Некорректный файл UV');
+ const size=header.getUint32(4,true),offset=8+size;
+ if(size%4||offset>buffer.byteLength)throw new Error('Некорректный индекс UV');
+ const index=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,8,size))),table=Object.create(null);
+ for(const [key,[start,count]] of Object.entries(index)){
+  if(!Number.isSafeInteger(start)||start<0||start%4||!Number.isSafeInteger(count)||count<=0||count%2||offset+start+count*4>buffer.byteLength){
+   throw new Error('Некорректные координаты UV: '+key);
+  }
+  table[key]=new Float32Array(buffer,offset+start,count);
+ }
+ return table;
+}
+function loadLightmapUV(){
+ const manifest=window.OBITA_LIGHTMAP_PACKS;
+ if(!manifest)return Promise.resolve(); // Unbuilt development pages keep the inline data.
+ const tables=window.ObitaLightmapUV={bedroom:Object.create(null),apartment:Object.create(null)};
+ const compressed=typeof DecompressionStream==='function';
+ return Promise.all(Object.entries(manifest).map(async ([room,asset])=>{
+  const url=compressed?asset.gzip:asset.raw;
+  const response=await fetch(url);
+  if(!response.ok)throw new Error('Не загрузились координаты освещения: '+room+' ('+response.status+')');
+  let bytes=await response.arrayBuffer();
+  const prefix=new Uint8Array(bytes,0,Math.min(2,bytes.byteLength));
+  // fetch may already have unwrapped an HTTP Content-Encoding layer.
+  if(compressed&&prefix[0]===0x1f&&prefix[1]===0x8b){
+   const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+   bytes=await new Response(stream).arrayBuffer();
+  }
+  const table=decodeLightmapUV(bytes);
+  if(room==='bedroom')Object.assign(tables.bedroom,table);
+  else tables.apartment[room]=table;
+ }));
+}
 let threeLoading;
 function loadThreeScene(){
  if(threeLoading)return threeLoading;
  if(window.Svoya3D)return Promise.resolve();
  const assets=$('#obita-3d-assets').content.querySelectorAll('script[src]');
- threeLoading=Promise.allSettled(Array.from(assets,asset=>new Promise((resolve,reject)=>{
+ const lightmaps=loadLightmapUV();
+ const scripts=Array.from(assets,asset=>new Promise((resolve,reject)=>{
   const script=document.createElement('script');
   script.async=false;
   script.onload=resolve;
   script.onerror=()=>{script.remove();reject(new Error('Не загрузился ресурс 3D: '+asset.getAttribute('src')));};
   script.src=asset.getAttribute('src');
   document.head.appendChild(script);
- }))).then(results=>{
+ }));
+ threeLoading=Promise.allSettled([lightmaps,...scripts]).then(results=>{
   const failure=results.find(result=>result.status==='rejected');
   if(failure||!window.Svoya3D)throw failure?.reason||new Error('3D-библиотека не загрузилась');
  });
