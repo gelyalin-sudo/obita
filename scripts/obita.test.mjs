@@ -171,3 +171,57 @@ test('all light modes reuse the room geometry and its lights', () => {
     }
   }
 });
+
+test('the cat is visible on the bed in the first frame and follows without being called', () => {
+  const { THREE, ConnectedApartment, model, owner, nav, tick, ObitaExperience } = apartment();
+  const room = model.userData.roomGroups[0];
+  const start = room.userData.preferredSpawn;
+  const viewer = { pos: nav.nearest(new THREE.Vector3(start.x, 1.62, start.z), .13, room.name), pose: 'stand', yaw: 0 };
+  const camera = new THREE.PerspectiveCamera(55, 1.6, .035, 200);
+  camera.position.copy(viewer.pos);
+  camera.lookAt(room.userData.preferredLook);
+  camera.updateMatrixWorld(true);
+  const cat = owner.runtime.debug().cat;
+  const projected = cat.position.clone().add(new THREE.Vector3(0, .23, 0)).project(camera);
+  assert.ok(Math.abs(projected.x) < .8 && Math.abs(projected.y) < .8 && projected.z < 1, 'cat must be comfortably inside the opening frame');
+  assert.ok(cat.position.y > .5, 'cat greets the visitor on the bed');
+  assert.equal(ConnectedApartment.catVisible(THREE,cat,camera,nav),true,'visible bed cat must not need a duplicate inset');
+  for (let i = 0; i < 120; i++) tick(viewer);
+  assert.ok(cat.position.y > .5, 'cat stays visible until the visitor starts walking');
+  viewer.pos.z -= .6;
+  for (let i = 0; i < 900; i++) tick(viewer);
+  assert.equal(ObitaExperience.state().catFollowing, true);
+  assert.ok(cat.position.y < .1, 'cat jumps down automatically');
+  assert.ok(nav.free(cat.position.x, cat.position.z, nav.catRadius));
+  assert.ok(Math.hypot(cat.position.x-viewer.pos.x, cat.position.z-viewer.pos.z) < 1.2, JSON.stringify({cat:cat.position,viewer:viewer.pos,route:owner.runtime.debug().route}));
+});
+
+test('the following cat moves to the front after the visitor turns, without crossing furniture', () => {
+  const { THREE, owner, nav, tick } = apartment();
+  const cat=owner.runtime.debug().cat;
+  const viewer={pos:nav.nearest(new THREE.Vector3(2.2,1.62,4.25),.13,rooms[2].id),pose:'stand',yaw:0};
+  for(let i=0;i<1200;i++)tick(viewer);
+  viewer.yaw=Math.PI;
+  for(let i=0;i<900;i++){
+    const before=cat.position.clone();tick(viewer);
+    assert.ok(nav.free(cat.position.x,cat.position.z,nav.catRadius));
+    assert.ok(cat.position.distanceTo(before)<.035,'following must not teleport the cat');
+  }
+  assert.ok(cat.position.z>viewer.pos.z+.2,'cat moves ahead in the new viewing direction');
+});
+
+test('the cat visibility check detects a turn away and furniture hiding the cat', () => {
+  const context = createContext({ atob, performance, console }); context.window=context;
+  for (const script of scripts) script.runInContext(context);
+  const { THREE: T, ConnectedApartment: A } = context;
+  const cat=new T.Group(); cat.position.set(0,0,-2); cat.updateMatrixWorld(true);
+  const camera=new T.PerspectiveCamera(60,1.6,.035,200); camera.position.set(0,1.62,0);
+  camera.lookAt(0,.25,-2); camera.updateMatrixWorld(true);
+  const blocks=[]; const nav={objects:()=>blocks,onFloor:()=>true};
+  assert.equal(A.catVisible(T,cat,camera,nav),true);
+  camera.lookAt(0,1.62,2); camera.updateMatrixWorld(true);
+  assert.equal(A.catVisible(T,cat,camera,nav),false,'a cat behind the viewer needs the companion window');
+  camera.lookAt(0,.25,-2); camera.updateMatrixWorld(true);
+  blocks.push({box:new T.Box3(new T.Vector3(-1,0,-1.3),new T.Vector3(1,2,-.7))});
+  assert.equal(A.catVisible(T,cat,camera,nav),false,'furniture occlusion needs the companion window');
+});

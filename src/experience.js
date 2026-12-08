@@ -92,6 +92,7 @@ function create(T,model,data,callback,reduced=false){
  petHand=hand(root);petHand.scale.x=-1;petHand.name='petting-hand';petHand.visible=false;const holdingArm=characterFactory?.arm(root),pettingArm=characterFactory?.arm(root);
  for(const actor of [held,petHand,holdingArm?.group,pettingArm?.group])if(actor)actor.userData.firstPerson=true;
  function makeCat(){if(characterFactory){detailedCat=characterFactory.cat(root);catBody=detailedCat.body;catHead=detailedCat.head;catTail=detailedCat.tail;catLegs=detailedCat.legs;return detailedCat.group;}const g=group('cat');g.userData.action='pet-cat';catBody=ell(g,0,.20,0,.145,.16,.25,fur);catHead=group('cat-head',g);catHead.position.set(0,.32,-.23);ell(catHead,0,0,0,.105,.095,.095,fur);const earMat=mat('#b88e89');for(const sign of [-1,1]){const ear=mesh(catHead,new T.ConeGeometry(.045,.11,3),fur,sign*.067,.095,-.005);ear.rotation.z=sign*-.2;const inner=mesh(catHead,new T.ConeGeometry(.025,.07,3),earMat,sign*.067,.095,-.021);inner.rotation.z=sign*-.2;ell(catHead,sign*.041,.014,-.083,.018,.021,.009,mat('#a6b583'));ell(catHead,sign*.041,.014,-.092,.004,.015,.003,mat('#282e27'));ell(catHead,sign*.025,-.03,-.085,.03,.025,.025,white);for(let i=0;i<3;i++){const pts=[new T.Vector3(sign*.025,-.025,-.105),new T.Vector3(sign*.16,-.02+i*.012,-.11)];const geo=new T.BufferGeometry().setFromPoints(pts);catHead.add(new T.Line(geo,new T.LineBasicMaterial({color:'#e4dfd6'})));}}ell(catHead,0,-.022,-.113,.012,.008,.008,mat('#b37f80'));for(const xx of [-.085,.085])for(const zz of [-.15,.17]){const leg=group('cat-leg',g);leg.position.set(xx,.17,zz);ell(leg,0,-.07,0,.038,.095,.042,fur);ell(leg,0,-.14,-.025,.046,.027,.055,white);catLegs.push(leg);}catTail=group('cat-tail',g);catTail.position.set(0,.22,.20);const curve=new T.CatmullRomCurve3([new T.Vector3(0,0,0),new T.Vector3(.13,.03,.16),new T.Vector3(.21,.14,.22),new T.Vector3(.19,.23,.16)]);mesh(catTail,new T.TubeGeometry(curve,24,.026,8,false),fur);const collar=mesh(g,new T.TorusGeometry(.095,.012,8,24),mat('#61785e'),0,.29,-.19);collar.rotation.x=Math.PI/2;ell(g,0,.22,-.23,.018,.02,.008,silver);return g;}
+ const greetVisitor=!state.catPosition&&type==='living';
  const catHere=data.connected?data.catOwner:state.catFollowing||state.catRoom===room.name;
  if(catHere){cat=makeCat();if(data.connected&&state.catPosition){cat.position.copy(state.catPosition);}else if(state.catFollowing){if(state.catRoom===room.name&&state.catPosition)cat.position.copy(state.catPosition);else{const spawn=room.userData.preferredSpawn;cat.position.set(spawn?.x||0,.02,(spawn?.z||0)-.35);}state.catRoom=room.name;}else if(state.catPosition)cat.position.copy(state.catPosition);else cat.position.set(-.65,.73,B+1.14);cat.rotation.y=state.catYaw||0;detailedCat?.restore?.(state.catMotion);if(state.catJump)jump={from:new T.Vector3().copy(state.catJump.from),to:new T.Vector3().copy(state.catJump.to),start:clock-state.catJump.elapsed,up:state.catJump.up};}
  function obstacleBoxes(skip){model.updateMatrixWorld(true);const out=[];room.traverse(o=>{if(o!==skip&&o.userData.furniture&&!['rug','divider','mirror'].includes(o.userData.furniture))out.push(new T.Box3().setFromObject(o));});return out;}
@@ -197,7 +198,17 @@ function create(T,model,data,callback,reduced=false){
  let appliedCurtainT,paintedBodyAlpha;
  const clamp01=v=>Math.max(0,Math.min(1,v));
  function ease(v,target,dt){return reduced?target:Math.abs(v-target)<.001?target:v+(target-v)*Math.min(1,dt*6);}
- function tick(dt,now,viewer){if(dead)return false;lastViewer=viewer;if(cat&&!state.catFollowing&&restViewer&&viewer.pose==='stand'&&viewer.pos.distanceTo(restViewer)>.45){state.catFollowing=true;state.catGoal=null;restViewer=null;route=[];repath=0;if(cat.position.y>.15&&!jump){const landing=pathTo(cat.position,viewer.pos)[0];if(landing)jump={from:cat.position.clone(),to:new T.Vector3(landing.x,.006,landing.z),start:clock,up:false};}}lastDelta=dt;clock+=dt;if(!data.connected||handMotion?.room===room.name)advanceHand(dt);let busy=!!handMotion;
+ // Prefer the visitor's forward side, while retaining the collision-aware route.
+ function companionGoal(viewer){
+  if(!data.connected)return viewer.pos;
+  const nav=data.navigation,yaw=viewer.yaw||0;
+  for(const radius of [.85,.65])for(const angle of [.4,-.4,0,.8,-.8]){
+   const p=new T.Vector3(viewer.pos.x+Math.sin(yaw+angle)*radius,0,viewer.pos.z-Math.cos(yaw+angle)*radius);
+   if(nav.free(p.x,p.z,nav.catRadius)&&nav.roomAt(p.x,p.z)===nav.roomAt(viewer.pos.x,viewer.pos.z))return p;
+  }
+  return viewer.pos;
+ }
+ function tick(dt,now,viewer){if(dead)return false;lastViewer=viewer;if(dt>0&&cat&&!state.catFollowing&&restViewer&&viewer.pose==='stand'&&viewer.pos.distanceTo(restViewer)>.45){state.catFollowing=true;state.catGoal=null;restViewer=null;route=[];repath=0;if(cat.position.y>.15&&!jump){const landing=pathTo(cat.position,viewer.pos)[0];if(landing)jump={from:cat.position.clone(),to:new T.Vector3(landing.x,.006,landing.z),start:clock,up:false};}}lastDelta=dt;clock+=dt;if(!data.connected||handMotion?.room===room.name)advanceHand(dt);let busy=!!handMotion;
   for(const g of [stockCola,tableCan,heldCan])g?.userData.setOpened?.(state.colaOpen?1:handMotion?.kind==='open'?smooth(Math.max(0,(handMotion.elapsed/handMotion.duration-.25)/.35)):0);if(tableCan)tableCan.visible=state.cola==='table';
   for(const {part,key}of storageParts){const target=state[key]?1:0;const old=part.userData.openT||0;let t=ease(old,target,dt);if(t===old&&old===target)continue;if(key==='storageOpen')part.rotation.y=-t*1.40;else part.position.x=part.userData.closedX-t*.32;part.updateWorldMatrix(true,true);const box=new T.Box3().setFromObject(part),v=room.localToWorld(viewer.pos.clone());const near=(x,z,r)=>x>box.min.x-r&&x<box.max.x+r&&z>box.min.z-r&&z<box.max.z+r;const cp=state.catPosition;if(near(v.x,v.z,.16)||cp&&near(cp.x,cp.z,.20)){t=old;state[key]=old>.5;if(key==='storageOpen')part.rotation.y=-old*1.40;else part.position.x=part.userData.closedX-old*.32;}part.userData.openT=t;busy=busy||Math.abs(t-target)>.001;}
   const oldWinT=winT,oldCurtainT=curtainT;winT=ease(winT,state.windowOpen?1:0,dt);curtainT=ease(curtainT,state.curtainsClosed?1:0,dt);
@@ -219,9 +230,9 @@ function create(T,model,data,callback,reduced=false){
     if(t<.20)cat.position.copy(jump.from);else if(t<.82){const u=(t-.20)/.62;cat.position.lerpVectors(jump.from,jump.to,smooth(u));if(!reduced)cat.position.y+=Math.sin(Math.PI*u)*(jump.up?.24:.13);}else{cat.position.copy(jump.to);}
     if(t===1){const up=jump.up;jump=null;state.catJump=null;if(up){state.catGoal=null;emit('Кот устраивается на кровати.');}}else state.catJump={from:jump.from.toArray().reduce((o,v,i)=>(o[['x','y','z'][i]]=v,o),{}),to:{x:jump.to.x,y:jump.to.y,z:jump.to.z},elapsed:clock-jump.start,up:jump.up};catSpeed=0;busy=true;
    }else if((state.catFollowing||returning)&&clock>petUntil){
-    const landing=returning?pathTo(home,home)[0]:null,goal=returning?landing:viewer.pos,stop=returning?.09:.82;
+    const landing=returning?pathTo(home,home)[0]:null,goal=returning?landing:companionGoal(viewer),stop=returning?.09:goal===viewer.pos?.82:.12;
     if(goal){const distance=Math.hypot(cat.position.x-goal.x,cat.position.z-goal.z);repath-=dt;if(repath<=0&&distance>stop&&(!route[routeAt]||route.waitingDoor||!lastCatGoal||Math.hypot(goal.x-lastCatGoal.x,goal.z-lastCatGoal.z)>.30)){lastCatGoal={x:goal.x,z:goal.z};route=pathTo(cat.position,goal);if(data.connected&&route.waitingDoor!==cat.userData.waitingDoor){cat.userData.waitingDoor=route.waitingDoor||null;if(route.waitingDoor)emit('Кот ждёт у закрытой двери. Откройте её, чтобы он прошёл.');}routeAt=0;repath=.65;}
-     while(route[routeAt]&&Math.hypot(route[routeAt].x-cat.position.x,route[routeAt].z-cat.position.z)<.025)routeAt++;
+     while(route[routeAt]&&Math.hypot(route[routeAt].x-cat.position.x,route[routeAt].z-cat.position.z)<.001)routeAt++;
      const target=distance>stop?route[routeAt]:null;let desiredSpeed=0;
      if(target){const dx=target.x-cat.position.x,dz=target.z-cat.position.z,len=Math.hypot(dx,dz),desired=Math.atan2(-dx,-dz);turn=T.MathUtils.euclideanModulo(desired-cat.rotation.y+Math.PI,Math.PI*2)-Math.PI;cat.rotation.y+=turn*(1-Math.exp(-6*dt));desiredSpeed=Math.min(.80,Math.sqrt(Math.max(0,2*1.4*(distance-stop))))*Math.max(.18,1-Math.abs(turn)/Math.PI);catSpeed+=(desiredSpeed-catSpeed)*(1-Math.exp(-(desiredSpeed>catSpeed?4:9)*dt));const step=Math.min(len,dt*catSpeed),nx=cat.position.x+dx/Math.max(len,.0001)*step,nz=cat.position.z+dz/Math.max(len,.0001)*step;if(!data.connected||data.navigation.free(nx,nz,data.navigation.catRadius)){cat.position.x=nx;cat.position.z=nz;}else{route=[];repath=0;catSpeed=0;}}
      else catSpeed*=Math.exp(-12*dt);
@@ -264,6 +275,12 @@ function create(T,model,data,callback,reduced=false){
  }
  function poseHeight(pose){return pose==='sit-table'||pose==='sit-bench'?1.12:pose==='lie-bed'?1.08:pose==='lie-sofa'?.96:pose==='bathe'?.76:null;}
  function dispose(){dead=true;for(const [original,clone]of bodyMaterialClones){original.dispose();clone.dispose();}bodyMaterialClones.clear();characterFactory?.dispose();if(colaLabel)colaLabel.dispose();}
+ if(cat&&greetVisitor){
+  cat.position.set(-.45,.73,B+1.14);cat.rotation.y=.5;
+  state.catFollowing=false;state.catGoal=null;
+  const start=room.userData.preferredSpawn;
+  restViewer=new T.Vector3(start.x,1.62,start.z);
+ }
  if(cat&&state.catFollowing&&cat.position.y>.15&&!jump){const landing=pathTo(cat.position,cat.position)[0];if(landing)jump={from:cat.position.clone(),to:new T.Vector3(landing.x,.006,landing.z),start:clock,up:false};}
  tick(0,0,{pos:new T.Vector3(),pose:'stand'});
  return {handles:n=>handles.has(n),act,tick,afterCamera,poseHeight,dispose,cancelMotion,isBusy:()=>!!handMotion,refreshLighting,debug:()=>({root,cat,avatar,water,duck,fridgeDoor,windowHinge,curtains,route,held,heldCan,petHand,motion:handMotion,state:snapshot()}),pathTo};

@@ -100,7 +100,7 @@ let realisticProfile=false,experience=null,poseTransition=null,sceneReady=false;
 let renderer,scene,camera,model,host,observer,frame=0,lastData,focusKey='',theta=.7,phi=.8,distance=13,target,abort;
 let roomVisibility,interiorLights=[],interiorMaterials=[],interiorFill,shadowActors=[],coat;
 let areaSources=[],areaLights=[];
-let walkWarmup;
+let walkWarmup,catCompanion;
 let viewportWidth=0,viewportHeight=0,reflectionFrame=0,lightRevision=0,lastLookInput=0,shadowRevision=0;
 let pixelScale=1,frameBudget=0,budgetSamples=0;
 let standReturn=null,paused=false;
@@ -131,7 +131,7 @@ function bedroomEnvironment(light){
  pmrem??=new T.PMREMGenerator(renderer);
  const target=pmrem.fromScene(env,.02,.1,30);env.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});roomEnvironments.set(key,target);return target.texture;
 }
-function disposeModel(){walkWarmup=null;experience?.dispose();experience=null;if(!model)return;const geos=new Set(),mats=new Set();model.traverse(o=>{if(o.isReflector)o.dispose();o.shadow?.map?.dispose();if(o.geometry)geos.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>mats.add(m));});geos.forEach(g=>g.dispose());mats.forEach(m=>m.dispose());scene.remove(model);}
+function disposeModel(){catCompanion?.button.remove();catCompanion=null;walkWarmup=null;experience?.dispose();experience=null;if(!model)return;const geos=new Set(),mats=new Set();model.traverse(o=>{if(o.isReflector)o.dispose();o.shadow?.map?.dispose();if(o.geometry)geos.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>mats.add(m));});geos.forEach(g=>g.dispose());mats.forEach(m=>m.dispose());scene.remove(model);}
 function canStand(x,z){if(model?.userData.connected)return model.userData.navigation.free(x,z,.13);return !!walkBounds&&x>=walkBounds.minX&&x<=walkBounds.maxX&&z>=walkBounds.minZ&&z<=walkBounds.maxZ&&!obstacles.some(o=>o.object.userData.blocksWalk?o.object.userData.blocksWalk(x,z,.13):x>o.box.min.x-.13&&x<o.box.max.x+.13&&z>o.box.min.z-.13&&z<o.box.max.z+.13);}
 function findSpawn(bounds,blocks){if(model?.userData.connected){const nav=model.userData.navigation,active=experience?.activeRoom()||lastData.focus,room=model.userData.roomGroups.find(r=>r.name===active)||model.userData.roomGroups[0],reference=walkPos||room.localToWorld(new T.Vector3(room.userData.preferredSpawn.x,1.62,room.userData.preferredSpawn.z));const entry=room.localToWorld(new T.Vector3(room.userData.preferredSpawn.x,1.62,room.userData.preferredSpawn.z));return nav.nearest(reference,.13,active,entry)||nav.nearest(reference,.13);}
  const center=new T.Vector3((bounds.minX+bounds.maxX)/2,1.62,(bounds.minZ+bounds.maxZ)/2),candidates=[];for(let x=bounds.minX+.1;x<bounds.maxX;x+=.16)for(let z=bounds.minZ+.1;z<bounds.maxZ;z+=.16){if(!blocks.some(o=>x>o.box.min.x-.14&&x<o.box.max.x+.14&&z>o.box.min.z-.14&&z<o.box.max.z+.14))candidates.push({x,z,score:Math.hypot(x-center.x,z-center.z)});}candidates.sort((a,b)=>a.score-b.score);if(candidates[0]){center.x=candidates[0].x;center.z=candidates[0].z;}return center;}
@@ -384,6 +384,43 @@ function refreshInteriorShadows(now){
  }
  if(next){next.object.shadow.needsUpdate=true;next.updated=now;next.revision=shadowRevision;}
 }
+// A live second view keeps the same cat visible when the visitor looks away.
+// It never moves the cat, bypasses a door, or changes the main camera.
+function drawCatCompanion(w,h){
+ if(!lastData.walk||!model.userData.connected)return;
+ const cat=experience?.debug().owner?.runtime.debug().cat;
+ if(!cat)return;
+ if(!catCompanion){
+  const button=document.createElement('button');button.type='button';
+  button.setAttribute('aria-label','Посмотреть на кота');
+  button.style.cssText='position:absolute;left:16px;top:72px;z-index:8;padding:0;border:1px solid #e8dfcf;border-radius:14px;background:transparent;color:#423a35;cursor:pointer;overflow:hidden;box-shadow:0 5px 20px #0002;font:12px inherit;';
+  const label=document.createElement('span');label.textContent='Кот рядом ↗';
+  label.style.cssText='position:absolute;bottom:0;left:0;right:0;padding:7px 3px;background:#f4eee4e8;';button.appendChild(label);
+  for(const event of ['pointerdown','pointerup','pointermove'])button.addEventListener(event,e=>e.stopPropagation());
+  button.addEventListener('click',()=>{settleLook(cat.getWorldPosition(new T.Vector3()).add(new T.Vector3(0,.25,0)));schedule();});
+  host.appendChild(button);
+  const view=new T.PerspectiveCamera(35,1,.03,15);view.layers.set(30);
+  cat.traverse(o=>o.layers.enable(30));
+  const fill=new T.HemisphereLight('#fff4df','#8d8279',2.2);fill.layers.set(30);scene.add(fill);
+  catCompanion={button,view,background:new T.Color('#e7dfd2'),lastCheck:0,visible:false};
+ }
+ const c=catCompanion;
+ // The inexpensive bounding/ray check is throttled; the cat animation stays live.
+ const now=performance.now();
+ if(now-c.lastCheck>80||!c.lastCheck){c.lastCheck=now;c.visible=!window.ConnectedApartment.catVisible(T,cat,camera,model.userData.navigation);}
+ c.button.hidden=!c.visible;if(!c.visible)return;
+ const width=Math.min(144,Math.round(w*.28)),height=Math.min(148,Math.round(h*.36));
+ c.button.style.width=width+'px';c.button.style.height=height+'px';
+ const center=cat.getWorldPosition(new T.Vector3()).add(new T.Vector3(0,.24,0));
+ c.view.position.copy(center).add(new T.Vector3(.45,.35,-.85).applyQuaternion(cat.getWorldQuaternion(new T.Quaternion())));c.view.lookAt(center);c.view.aspect=width/height;c.view.updateProjectionMatrix();
+ const background=scene.background,shadowAuto=renderer.shadowMap.autoUpdate;
+ const viewport=renderer.getViewport(new T.Vector4()),scissor=renderer.getScissor(new T.Vector4()),scissorTest=renderer.getScissorTest();
+ try{
+  scene.background=c.background;renderer.shadowMap.autoUpdate=false;
+  renderer.setViewport(16,h-72-height,width,height);renderer.setScissor(16,h-72-height,width,height);renderer.setScissorTest(true);
+  renderer.render(scene,c.view);
+ }finally{scene.background=background;renderer.shadowMap.autoUpdate=shadowAuto;renderer.setViewport(viewport);renderer.setScissor(scissor);renderer.setScissorTest(scissorTest);}
+}
 function draw(now=performance.now()){if(!host||!renderer)return;const w=viewportWidth,h=viewportHeight;if(!w||!h)return;const desiredRatio=Math.min(window.devicePixelRatio||1,lastData.walk?Math.min(pixelScale,Math.max(.52,Math.sqrt(380000/(w*h)))):1.75);if(renderer.getPixelRatio()!==desiredRatio)renderer.setPixelRatio(desiredRatio);if(renderer.domElement.width!==Math.floor(w*desiredRatio)||renderer.domElement.height!==Math.floor(h*desiredRatio))renderer.setSize(w,h,false);
  const aspect=w/h;
  const interiorFov=T.MathUtils.radToDeg(2*Math.atan(Math.tan(T.MathUtils.degToRad(51))/aspect));
@@ -400,7 +437,7 @@ function draw(now=performance.now()){if(!host||!renderer)return;const w=viewport
   coat.geometry.setDrawRange(0,nearby?full:Math.floor(full/36)*9);
  }
  refreshInteriorShadows(now);
- reflectionFrame++;const renderStart=performance.now();renderer.render(scene,camera);if(qaLightStart){qaLightMs=performance.now()-qaLightStart;qaLightStart=0;}if(!sceneReady){sceneReady=true;callback('scene-ready');}qaRenderMs=performance.now()-renderStart;qaReadout(now);
+ reflectionFrame++;const renderStart=performance.now();renderer.render(scene,camera);drawCatCompanion(w,h);if(qaLightStart){qaLightMs=performance.now()-qaLightStart;qaLightStart=0;}if(!sceneReady){sceneReady=true;callback('scene-ready');}qaRenderMs=performance.now()-renderStart;qaReadout(now);
 }
 function schedule(){if(!frame)frame=requestAnimationFrame(tick);}
 function reset(){if(!model)return;if(lastData.walk){poseTransition=null;experience?.cancelMotion();setupWalking(true);schedule();return;}const bounds=new T.Box3().setFromObject(model),size=bounds.getSize(new T.Vector3());target=bounds.getCenter(new T.Vector3());distance=Math.max(size.x,size.z,4)*1.55;theta=.7;phi=.8;schedule();}
