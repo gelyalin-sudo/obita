@@ -86,15 +86,15 @@ function isConnectedWalk(){return walkMode&&projectMode==='ufa'&&styleFor().id==
 function threeData(){return {connected:isConnectedWalk(),ufa:projectMode==='ufa'&&styleFor().id==='classic'&&brief.spaces.length===4&&brief.spaces.every((r,i)=>r.id==='space-ufa-'+i&&r.type===['living','kitchen','hall','bath'][i]),palette:brief.palette,rooms:planRects(),colors:chosenColors(),style:styleFor().id,light:sceneLight,focus:sceneFocus,furniture:brief.furniture||{},walk:walkMode};}
 function decodeLightmapUV(buffer){
  const header=new DataView(buffer);
- if(buffer.byteLength<8||header.getUint32(0)!==0x55565031)throw new Error('Некорректный файл UV');
+ if(buffer.byteLength<8||header.getUint32(0)!==0x55565032)throw new Error('Некорректный файл UV');
  const size=header.getUint32(4,true),offset=8+size;
  if(size%4||offset>buffer.byteLength)throw new Error('Некорректный индекс UV');
  const index=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,8,size))),table=Object.create(null);
  for(const [key,[start,count]] of Object.entries(index)){
-  if(!Number.isSafeInteger(start)||start<0||start%4||!Number.isSafeInteger(count)||count<=0||count%2||offset+start+count*4>buffer.byteLength){
+  if(!Number.isSafeInteger(start)||start<0||start%2||!Number.isSafeInteger(count)||count<=0||count%2||offset+start+count*2>buffer.byteLength){
    throw new Error('Некорректные координаты UV: '+key);
   }
-  table[key]=new Float32Array(buffer,offset+start,count);
+  table[key]=new Uint16Array(buffer,offset+start,count);
  }
  return table;
 }

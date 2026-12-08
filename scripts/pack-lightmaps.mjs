@@ -16,14 +16,22 @@ function encodePack(entries) {
     if (!bytes.length || bytes.length % 8 || bytes.toString('base64') !== value) {
       throw new Error('Invalid baked UV array for ' + key);
     }
-    index[key] = [offset, bytes.length / 4];
-    chunks.push(bytes);
-    offset += bytes.length;
+    const packed = Buffer.allocUnsafe(bytes.length / 2);
+    for (let i = 0; i < bytes.length; i += 4) {
+      const uv = bytes.readFloatLE(i);
+      if (!Number.isFinite(uv) || uv < 0 || uv > 1) {
+        throw new Error('Invalid baked UV coordinate for ' + key);
+      }
+      packed.writeUInt16LE(Math.round(uv * 65535), i / 2);
+    }
+    index[key] = [offset, packed.length / 2];
+    chunks.push(packed);
+    offset += packed.length;
   }
   const json = Buffer.from(JSON.stringify(index));
   const padding = Buffer.alloc((4 - json.length % 4) % 4, 0x20);
   const header = Buffer.alloc(8);
-  header.write('UVP1');
+  header.write('UVP2');
   header.writeUInt32LE(json.length + padding.length, 4);
   return Buffer.concat([header, json, padding, ...chunks]);
 }
@@ -50,10 +58,11 @@ export function packLightmaps(staging) {
       manifest[room] = { raw: emit(staging, room, '', pack), gzip: emit(staging, room, '.gz', gzip) };
     }
     // Keep the authored Base64 files available in src/ for the bake workflow.
-    // The production implementation reads the same bytes directly as Float32 views.
+    // One quantization step is less than 1/30 of a texel even at 2048 px.
     const compiled = source
       .replace(inline, `const UV=window.ObitaLightmapUV.${group},maps=new Map();`)
-      .replace(decoder, 'function floats(uv){return uv;}');
+      .replace(decoder, 'function floats(uv){return uv;}')
+      .replace('new T.BufferAttribute(uv,2)', 'new T.BufferAttribute(uv,2,true)');
     writeFileSync(filename, compiled);
   }
   return manifest;

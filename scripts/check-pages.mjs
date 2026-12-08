@@ -40,7 +40,7 @@ async function check() {
     ]);
     assert.ok(archive.ok && fallback.ok, room + ' UV assets did not deploy');
     const bytes = Buffer.from(await archive.arrayBuffer());
-    const alreadyDecoded = bytes.toString('ascii', 0, 4) === 'UVP1';
+    const alreadyDecoded = bytes.toString('ascii', 0, 4) === 'UVP2';
     const name = alreadyDecoded ? raw : gzip;
     assert.equal(createHash('sha256').update(bytes).digest('hex').slice(0, 12), name.split('.')[1]);
     if (alreadyDecoded) {
@@ -52,7 +52,7 @@ async function check() {
     assert.equal(bytes.readUInt16BE(0), 0x1f8b);
     return bytes.length;
   }));
-  assert.ok(transfers.reduce((total, size) => total + size, 0) < 5_000_000, 'UV downloads exceed 5 MB');
+  assert.ok(transfers.reduce((total, size) => total + size, 0) < 3_100_000, 'UV downloads exceed 3.1 MB');
 
   await Promise.all(['app.js', 'scene3d.js', 'connected-apartment.js', 'experience.js'].map(async file => {
     const reference = [...tour.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)]
