@@ -52,7 +52,7 @@ function navigation(T,model){const {floors,portals,bounds,roomGroups}=model.user
   // The aisle between the toilet and washer is narrower than the regular grid spacing.
   const step=startRoom===bathroom||endRoom===bathroom ? .08 : .12;
   const nx=Math.ceil((bounds.maxX-bounds.minX)/step)+1,nz=Math.ceil((bounds.maxZ-bounds.minZ)/step)+1,prev=new Map();const stamp=[r,step,...portals.map(p=>p.door?.state.angle??0),...objects.filter(o=>o.object.userData.dynamicCollision).flatMap(o=>[o.box.min.x,o.box.max.x,o.box.min.z,o.box.max.z])].map(v=>Number(v).toFixed(4)).join('|');const gridKey=step+'|'+r;let grid=grids.get(gridKey);if(grid?.stamp!==stamp){const nodes=[];for(let iz=0;iz<nz;iz++)for(let ix=0;ix<nx;ix++){const x=bounds.minX+ix*step,z=bounds.minZ+iz*step;nodes.push({x,z,ix,iz,ok:free(x,z,r)});}grid={stamp,nodes};grids.set(gridKey,grid);}const nodes=grid.nodes;let a=-1,b=-1,da=Infinity,db=Infinity;nodes.forEach((n,id)=>{if(!n.ok)return;const d1=(n.x-from.x)**2+(n.z-from.z)**2,d2=(n.x-to.x)**2+(n.z-to.z)**2;if(d1<da){da=d1;a=id;}if(d2<db){db=d2;b=id;}});if(a<0||b<0)return[];const queue=[a];prev.set(a,-1);for(let q=0;q<queue.length;q++){const i=queue[q];if(i===b)break;const n=nodes[i];for(const [dx,dz]of [[1,0],[-1,0],[0,1],[0,-1]]){const xx=n.ix+dx,zz=n.iz+dz,j=zz*nx+xx;if(xx<0||zz<0||xx>=nx||zz>=nz||prev.has(j)||!nodes[j].ok)continue;const v=nodes[j];if(!free((n.x+v.x)/2,(n.z+v.z)/2,r))continue;prev.set(j,i);queue.push(j);}}let waitingDoor=null;if(!prev.has(b)){const queueRooms=[{id:startRoom,via:[]}],seen=new Set([startRoom]);let gates=[];for(const item of queueRooms){if(item.id===endRoom){gates=item.via;break;}for(const p of portals){const next=p.from===item.id?p.to:p.to===item.id?p.from:null;if(next&&!seen.has(next)){seen.add(next);queueRooms.push({id:next,via:[...item.via,p]});}}}const closed=gates.find(p=>p.door&&p.door.state.angle>=-1.35);if(!closed)return[];waitingDoor=closed.from;let best=Infinity;for(const id of prev.keys()){const n=nodes[id],d=(n.x-closed.x)**2+(n.z-closed.z)**2;if(d<best){best=d;b=id;}}}const out=[];for(let i=b;i!==-1;i=prev.get(i))out.push({x:nodes[i].x,z:nodes[i].z});out.reverse();out.waitingDoor=waitingDoor;return out;}
- refresh();return {free,roomAt,nearest,path,refresh,obstacleUpdate,bounds,catRadius,objects:()=>objects};
+ refresh();return {free,onFloor,roomAt,nearest,path,refresh,obstacleUpdate,bounds,catRadius,objects:()=>objects};
 }
 function experience(T,model,data,callback,reduced){const nav=navigation(T,model),rooms=model.userData.roomGroups;model.userData.navigation=nav;let active=data.focus||rooms[0].name,notified=null,owner=null;const entries=[];
  for(const room of rooms){const roomData={...data,focus:room.name,connected:true,runtimeActive:room.name===active,catOwner:room.userData.type==='living',globalTick:room.userData.type==='bath',navigation:nav};const proxy={children:[room],updateMatrixWorld:force=>model.updateMatrixWorld(force)};const runtime=window.ObitaExperience.create(T,proxy,roomData,(a,v)=>callback(a,v),reduced);const e={room,data:roomData,runtime,camera:new T.PerspectiveCamera(),
@@ -162,5 +162,20 @@ function batchStaticMeshes(T,model){
   }
  }
 }
-window.ConnectedApartment={build,navigation,experience,roomVisibility,batchStaticMeshes,collisionLayer};
+// Test the actual camera frame and occluders before choosing the companion view.
+function catVisible(T,cat,camera,nav){
+ const point=cat.getWorldPosition(new T.Vector3()).add(new T.Vector3(0,.25,0));
+ const projected=point.clone().project(camera);
+ if(projected.z< -1||projected.z>1||Math.abs(projected.x)>.86||Math.abs(projected.y)>.82)return false;
+ const distance=camera.position.distanceTo(point);
+ const ray=new T.Ray(camera.position,point.clone().sub(camera.position).normalize()),hit=new T.Vector3();
+ if(nav?.objects().some(({key,box})=>{
+  // The bed's aggregate box includes the tall headboard, above its mattress.
+  if(key==='bed'&&point.y>.7&&point.x>=box.min.x&&point.x<=box.max.x&&point.z>=box.min.z&&point.z<=box.max.z)return false;
+  return ray.intersectBox(box,hit)&&hit.distanceTo(camera.position)<distance-.35;
+ }))return false;
+ if(nav)for(let t=0;t<1;t+=.025){const p=camera.position.clone().lerp(point,t);if(!nav.onFloor(p.x,p.z,0))return false;}
+ return true;
+}
+window.ConnectedApartment={catVisible,build,navigation,experience,roomVisibility,batchStaticMeshes,collisionLayer};
 })();
