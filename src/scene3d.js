@@ -102,7 +102,8 @@ let roomVisibility,interiorLights=[],interiorMaterials=[],interiorFill,shadowAct
 let areaSources=[],areaLights=[];
 let walkWarmup,catCompanion;
 let viewportWidth=0,viewportHeight=0,reflectionFrame=0,lightRevision=0,lastLookInput=0,shadowRevision=0;
-let pixelScale=1,frameBudget=0,budgetSamples=0;
+const walkMinScale=.72,walkMaxScale=1.30,walkPixelBudget=580000,catCompanionLayer=29;
+let pixelScale=walkMaxScale,frameBudget=0,drawBudget=0,budgetSamples=0;
 let standReturn=null,paused=false;
 let walkPos,walkYaw=0,walkPitch=0,walkBounds,obstacles=[],pose='stand',keys=new Set(),lastTime=0,jumpStart=0,callback=()=>{},reducedMotion=false;
 const roomEnvironments=new Map();
@@ -186,9 +187,15 @@ function settleLook(point){const y=experience?.poseHeight(pose)??(pose==='sofa'?
 function sampleFrameBudget(elapsed){
  if(!lastData.walk||elapsed<8||elapsed>150)return;
  frameBudget=frameBudget?frameBudget*.86+elapsed*.14:elapsed;
+ drawBudget=drawBudget?drawBudget*.86+qaDrawMs*.14:qaDrawMs;
  if(++budgetSamples<16)return;
- if(frameBudget>32)pixelScale=Math.max(.52,Math.min(pixelScale,renderer.getPixelRatio())*.88);
- else if(frameBudget<19)pixelScale=Math.min(1,pixelScale+.05);
+ // A 30 Hz browser or screen can still have plenty of rendering headroom.
+ // Only resize on recovery once the visitor has finished looking around.
+ if(frameBudget>46||frameBudget>34&&drawBudget>12){
+  pixelScale=Math.max(walkMinScale,Math.min(pixelScale,renderer.getPixelRatio())*.9);
+ }else if(frameBudget<36&&drawBudget<12&&!keys.size&&performance.now()-lastLookInput>=180){
+  pixelScale=Math.min(walkMaxScale,pixelScale+.06);
+ }
  budgetSamples=0;
 }
 function tick(now){frame=0;if(!host||!renderer||document.hidden)return;if(walkWarmup){prepareWalkFrame(now);schedule();return;}if(paused){draw(now);lastTime=0;return;}const dt=Math.min(.10,(now-(lastTime||now))/1000);lastTime=now;
@@ -294,11 +301,17 @@ function prepareWalkFrame(now){
   if(!texture.image)continue;
   renderer.initTexture(texture);
   prep.textures.delete(texture);
-  if(performance.now()-start>=6)return;
+  if(performance.now()-start>=12)return;
  }
- if(prep.textures.size&&now<prep.deadline)return;
  const room=prep.rooms.shift();
- if(!room){walkWarmup=null;return;}
+ if(!room){
+  if(!prep.textures.size||now>=prep.deadline){
+   const cat=experience?.debug().owner?.runtime.debug().cat;
+   if(cat)renderCatCompanion(ensureCatCompanion(cat),cat,0,0,2,2);
+   walkWarmup=null;
+  }
+  return;
+ }
 
  // Draw the whole room behind the loading overlay. This uploads geometry and
  // links the actual screen and reflection shaders, including unseen surfaces.
@@ -384,14 +397,9 @@ function refreshInteriorShadows(now){
  }
  if(next){next.object.shadow.needsUpdate=true;next.updated=now;next.revision=shadowRevision;}
 }
-// A live second view keeps the same cat visible when the visitor looks away.
-// It never moves the cat, bypasses a door, or changes the main camera.
-function drawCatCompanion(w,h){
- if(!lastData.walk||!model.userData.connected)return;
- const cat=experience?.debug().owner?.runtime.debug().cat;
- if(!cat)return;
+function ensureCatCompanion(cat){
  if(!catCompanion){
-  const button=document.createElement('button');button.type='button';
+  const button=document.createElement('button');button.type='button';button.hidden=true;
   button.setAttribute('aria-label','Посмотреть на кота');
   button.style.cssText='position:absolute;left:16px;top:72px;z-index:8;padding:0;border:1px solid #e8dfcf;border-radius:14px;background:transparent;color:#423a35;cursor:pointer;overflow:hidden;box-shadow:0 5px 20px #0002;font:12px inherit;';
   const label=document.createElement('span');label.textContent='Кот рядом ↗';
@@ -399,29 +407,45 @@ function drawCatCompanion(w,h){
   for(const event of ['pointerdown','pointerup','pointermove'])button.addEventListener(event,e=>e.stopPropagation());
   button.addEventListener('click',()=>{settleLook(cat.getWorldPosition(new T.Vector3()).add(new T.Vector3(0,.25,0)));schedule();});
   host.appendChild(button);
-  const view=new T.PerspectiveCamera(35,1,.03,15);view.layers.set(30);
-  cat.traverse(o=>o.layers.enable(30));
-  const fill=new T.HemisphereLight('#fff4df','#8d8279',2.2);fill.layers.set(30);scene.add(fill);
-  catCompanion={button,view,background:new T.Color('#e7dfd2'),lastCheck:0,visible:false};
+  const view=new T.PerspectiveCamera(35,1,.03,15);view.layers.set(catCompanionLayer);
+  cat.traverse(o=>o.layers.enable(catCompanionLayer));
+  const fill=new T.HemisphereLight('#fff4df','#8d8279',2.2);fill.layers.set(catCompanionLayer);scene.add(fill);
+  catCompanion={button,view,background:new T.Color('#e7dfd2'),lastCheck:0,visible:false,
+   center:new T.Vector3(),rotation:new T.Quaternion(),viewport:new T.Vector4(),scissor:new T.Vector4()};
  }
- const c=catCompanion;
+ return catCompanion;
+}
+
+// A live second view keeps the same cat visible when the visitor looks away.
+function drawCatCompanion(w,h){
+ if(!lastData.walk||!model.userData.connected)return;
+ const cat=experience?.debug().owner?.runtime.debug().cat;
+ if(!cat)return;
+ const c=ensureCatCompanion(cat);
  // The inexpensive bounding/ray check is throttled; the cat animation stays live.
  const now=performance.now();
  if(now-c.lastCheck>80||!c.lastCheck){c.lastCheck=now;c.visible=!window.ConnectedApartment.catVisible(T,cat,camera,model.userData.navigation);}
  c.button.hidden=!c.visible;if(!c.visible)return;
  const width=Math.min(144,Math.round(w*.28)),height=Math.min(148,Math.round(h*.36));
  c.button.style.width=width+'px';c.button.style.height=height+'px';
- const center=cat.getWorldPosition(new T.Vector3()).add(new T.Vector3(0,.24,0));
- c.view.position.copy(center).add(new T.Vector3(.45,.35,-.85).applyQuaternion(cat.getWorldQuaternion(new T.Quaternion())));c.view.lookAt(center);c.view.aspect=width/height;c.view.updateProjectionMatrix();
+ renderCatCompanion(c,cat,16,h-72-height,width,height);
+}
+
+function renderCatCompanion(c,cat,x,y,width,height){
+ const center=cat.getWorldPosition(c.center);center.y+=.24;
+ c.view.position.set(.45,.35,-.85).applyQuaternion(cat.getWorldQuaternion(c.rotation)).add(center);
+ c.view.lookAt(center);
+ const aspect=width/height;
+ if(c.view.aspect!==aspect){c.view.aspect=aspect;c.view.updateProjectionMatrix();}
  const background=scene.background,shadowAuto=renderer.shadowMap.autoUpdate;
- const viewport=renderer.getViewport(new T.Vector4()),scissor=renderer.getScissor(new T.Vector4()),scissorTest=renderer.getScissorTest();
+ const viewport=renderer.getViewport(c.viewport),scissor=renderer.getScissor(c.scissor),scissorTest=renderer.getScissorTest();
  try{
   scene.background=c.background;renderer.shadowMap.autoUpdate=false;
-  renderer.setViewport(16,h-72-height,width,height);renderer.setScissor(16,h-72-height,width,height);renderer.setScissorTest(true);
+  renderer.setViewport(x,y,width,height);renderer.setScissor(x,y,width,height);renderer.setScissorTest(true);
   renderer.render(scene,c.view);
  }finally{scene.background=background;renderer.shadowMap.autoUpdate=shadowAuto;renderer.setViewport(viewport);renderer.setScissor(scissor);renderer.setScissorTest(scissorTest);}
 }
-function draw(now=performance.now()){if(!host||!renderer)return;const w=viewportWidth,h=viewportHeight;if(!w||!h)return;const desiredRatio=Math.min(window.devicePixelRatio||1,lastData.walk?Math.min(pixelScale,Math.max(.52,Math.sqrt(380000/(w*h)))):1.75);if(renderer.getPixelRatio()!==desiredRatio)renderer.setPixelRatio(desiredRatio);if(renderer.domElement.width!==Math.floor(w*desiredRatio)||renderer.domElement.height!==Math.floor(h*desiredRatio))renderer.setSize(w,h,false);
+function draw(now=performance.now()){if(!host||!renderer)return;const w=viewportWidth,h=viewportHeight;if(!w||!h)return;const desiredRatio=Math.min(window.devicePixelRatio||1,lastData.walk?Math.min(pixelScale,Math.max(walkMinScale,Math.sqrt(walkPixelBudget/(w*h)))):1.75);if(renderer.getPixelRatio()!==desiredRatio)renderer.setPixelRatio(desiredRatio);if(renderer.domElement.width!==Math.floor(w*desiredRatio)||renderer.domElement.height!==Math.floor(h*desiredRatio))renderer.setSize(w,h,false);
  const aspect=w/h;
  const interiorFov=T.MathUtils.radToDeg(2*Math.atan(Math.tan(T.MathUtils.degToRad(51))/aspect));
  const fov=lastData.walk?(realisticProfile?T.MathUtils.clamp(interiorFov,44,60):65):39;
@@ -551,7 +575,7 @@ function lightScene(data){
   scene.add(daylight);
  }
 }
-function detach(){observer?.disconnect();abort?.abort();host=null;keys.clear();jumpStart=0;lastTime=0;frameBudget=budgetSamples=0;if(frame){cancelAnimationFrame(frame);frame=0;}}
+function detach(){observer?.disconnect();abort?.abort();host=null;keys.clear();jumpStart=0;lastTime=0;frameBudget=drawBudget=budgetSamples=0;pixelScale=walkMaxScale;if(frame){cancelAnimationFrame(frame);frame=0;}}
 function zoom(f){distance=Math.max(2,Math.min(70,distance*f));schedule();}
 function setPaused(value){paused=!!value;keys.clear();lastTime=performance.now();schedule();}
 function move(direction,pressed){if(paused)return;if(!['forward','back','left','right'].includes(direction))return;pressed?keys.add(direction):keys.delete(direction);schedule();}

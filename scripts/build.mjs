@@ -6,6 +6,7 @@ import {
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { packLightmaps } from './pack-lightmaps.mjs';
+import { packModels } from './pack-models.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const source = join(root, 'src');
@@ -46,6 +47,7 @@ try {
   });
 
   const lightmaps = packLightmaps(staging);
+  packModels(staging);
   for (const page of readdirSync(source).filter((file) => file.endsWith('.html'))) {
     const html = readFileSync(join(source, page), 'utf8')
       .replace('<template id="obita-3d-assets">',
@@ -56,8 +58,11 @@ try {
         (_, quote, url) => quote + versionAsset(url, page) + quote);
     writeFileSync(join(staging, page), html);
     if (page === 'index.html') {
+      const modelPreloads = [...html.matchAll(/<script src="((?:bedroom-assets|characters)\.js\?[^"]+)"/g)]
+        .map(([, url]) => `<link rel="preload" as="script" href="${url}">`).join('');
       const tour = html
         .replace('<head>', '<head><base href="../">')
+        .replace('</head>', modelPreloads + '</head>')
         .replace('href="#main"', 'href="tour/#main"')
         .replace('<script src="app.js?', '<script>window.OBITA_START_BEDROOM=true;</script><script src="app.js?');
       const tourDirectory = join(staging, 'tour');
