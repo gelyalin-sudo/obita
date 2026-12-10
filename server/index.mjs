@@ -19,11 +19,11 @@ export function createApp({env=process.env,fetchImpl=fetch,root=resolve(fileURLT
         if(origin&&new URL(origin).host!==req.headers.host)throw new ApiError(403,'Откройте анализатор на адресе сайта.');
         authorize(req.headers['x-plan-access-code'],s);
         if(!req.headers['content-type']?.startsWith('application/json'))throw new ApiError(415,'Нужен запрос JSON.');
-        if(Number(req.headers['content-length'])>5600000)throw new ApiError(413,'Изображение слишком большое.');
-        const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>5600000)throw new ApiError(413,'Изображение слишком большое.');chunks.push(chunk);}
+        if(Number(req.headers['content-length'])>7200000)throw new ApiError(413,'Изображение слишком большое.');
+        const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>7200000)throw new ApiError(413,'Изображение слишком большое.');chunks.push(chunk);}
         let body;try{body=JSON.parse(Buffer.concat(chunks).toString());}catch{throw new ApiError(400,'Не удалось прочитать запрос.');}
-        const image=validateImage(body);release=limiter.take();
-        json(res,200,await analyze(image,s,{fetchImpl,signal:controller.signal}));
+        const image=validateImage(body);let coordinateReference;if(body.coordinateReference!==undefined){if(typeof body.coordinateReference!=='string'||body.coordinateReference.length>1400000)throw new ApiError(413,'Координатная подложка слишком большая.');coordinateReference=validateImage({image:body.coordinateReference});}release=limiter.take();
+        json(res,200,await analyze(image,s,{fetchImpl,signal:controller.signal,coordinateReference}));
       }catch(e){if(!res.destroyed)json(res,e.status||500,{error:e instanceof ApiError?e.message:'Не удалось обработать план. Попробуйте ещё раз.'});}
       finally{clearTimeout(timer);release?.();}return;
     }

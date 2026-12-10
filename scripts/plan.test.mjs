@@ -64,9 +64,17 @@ test('HTTP integration validates origin, access code and JSON before calling AI;
  assert.equal((await post()).status,401);
  assert.equal((await post({'X-Plan-Access-Code':'long-test-code-123',Origin:'https://other.test'})).status,403);
  assert.equal((await post({'X-Plan-Access-Code':'long-test-code-123'},'{')).status,400);
+ assert.equal((await post({'X-Plan-Access-Code':'long-test-code-123'},JSON.stringify({image:png,coordinateReference:'https://example.com/plan.png'}))).status,400);
+ assert.equal((await post({'X-Plan-Access-Code':'long-test-code-123'},JSON.stringify({image:png,coordinateReference:'x'.repeat(1400001)}))).status,413);
  assert.equal(calls,0);
  const r=await post({'X-Plan-Access-Code':'long-test-code-123',Origin:base});assert.equal(r.status,200);const data=await r.json();assert.equal(data.plan.rooms[0].name,'Гостиная');assert.equal(data.plan.rooms[0].reviewed,false);assert.equal(calls,1);assert.equal(r.headers.get('cache-control'),'no-store');
  assert.equal((await fetch(base+'/server/plan-api.mjs')).status,404);
  assert.equal((await fetch(base+'/.env')).status,404);
  });
+});
+
+
+test('coordinate reference is additional evidence and known reasoning models request deliberate tracing',async()=>{
+ let request;await analyze(png,{key:'test',model:'gpt-5.4-mini'},{coordinateReference:png,fetchImpl:async(url,opts)=>{request=JSON.parse(opts.body);return upstream(sample())();}});
+ const images=request.input[0].content.filter(v=>v.type==='input_image');assert.equal(images.length,2);assert.equal(images[0].image_url,png);assert.equal(images[1].image_url,png);assert.equal(request.reasoning.effort,'medium');
 });

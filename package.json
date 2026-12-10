@@ -4,7 +4,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "start": "node --env-file-if-exists=.env server/index.mjs",
-    "test:plan": "node --test scripts/plan.test.mjs"
+    "test:plan": "node --test scripts/plan.test.mjs scripts/plan-alignment.test.mjs"
   },
   "engines": {
     "node": ">=22"
