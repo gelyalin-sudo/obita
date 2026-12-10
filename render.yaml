@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: obita
+    runtime: node
+    buildCommand: npm run build
+    startCommand: npm start
+    healthCheckPath: /api/plan/status
+    envVars:
+      - key: NODE_VERSION
+        value: 22.16.0
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_PLAN_MODEL
+        sync: false
+      - key: PLAN_ACCESS_CODE
+        sync: false
+      - key: PLAN_DAILY_LIMIT
+        value: 20
