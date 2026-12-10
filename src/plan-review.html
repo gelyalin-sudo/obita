@@ -13,7 +13,8 @@
       <section id="inspector" hidden aria-label="Свойства выбранного объекта"></section>
     </aside>
     <div class="drawing-column">
-      <div class="drawing-header"><div><h2>План и разметка</h2><p id="source-label">Исходное изображение + проверенные вами контуры</p></div><button id="toggle-source" class="quiet" aria-pressed="true">Скрыть подложку</button></div>
+      <div class="drawing-header"><div><h2>План и разметка</h2><p id="source-label">Исходное изображение + проверенные вами контуры</p></div><button id="toggle-contours" class="quiet">Только исходник</button><button id="toggle-source" class="quiet" aria-pressed="true">Скрыть подложку</button></div>
+      <p id="alignment-notice" class="alignment-notice" role="status" hidden></p>
       <div class="toolbar" role="toolbar" aria-label="Инструменты разметки">
         <button data-tool="select" class="active" aria-pressed="true">↖ Выбрать</button><button data-tool="room" aria-pressed="false">▱ Комната</button><button data-tool="wall" aria-pressed="false">━ Стена</button><button data-tool="door" aria-pressed="false">⌑ Дверь</button><button data-tool="window" aria-pressed="false">═ Окно</button><button data-tool="scale" aria-pressed="false">↔ Масштаб</button><span class="toolbar-divider"></span><button id="undo" disabled aria-label="Отменить последнее изменение">↶</button><button id="zoom-out" aria-label="Уменьшить план">−</button><output id="zoom-value">100%</output><button id="zoom-in" aria-label="Увеличить план">＋</button><button id="fit">Вписать</button>
       </div>
