@@ -30,6 +30,8 @@ jobs:
           package-manager-cache: false
       - name: Test the 3D tour
         run: node --test scripts/obita.test.mjs
+      - name: Test plan validation and API
+        run: npm run test:plan
       - name: Build site
         run: |
           npm run build
