@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {traceRooms} from '../src/plan-trace.mjs';
+const raster=(w,h)=>({width:w,height:h,data:new Uint8ClampedArray(w*h*4).fill(255)});
+function bar(r,x,y,w,h,color=[70,70,70]){for(let yy=y;yy<y+h;yy++)for(let xx=x;xx<x+w;xx++)r.data.set([...color,255],(yy*r.width+xx)*4);}
+function outline(r){bar(r,20,20,260,5);bar(r,20,175,260,5);bar(r,20,20,5,160);bar(r,275,20,5,160);}
+test('traces an L-shaped room including the wall recess, not its bounding box',()=>{const r=raster(300,200);outline(r);bar(r,120,20,5,70);bar(r,120,85,55,5);bar(r,170,85,5,95);const result=traceRooms(r);assert.equal(result.rooms.length,2);assert.ok(result.rooms.every(p=>p.points.length===6));assert.ok(result.rooms.every(p=>p.points.some(v=>Math.abs(v.y-.425)<.04)));});
+test('closes a door gap on a supported wall line and keeps colored exterior walls',()=>{const r=raster(300,200);outline(r);bar(r,20,20,5,160,[255,0,0]);bar(r,145,20,5,65);bar(r,145,110,5,70);assert.equal(traceRooms(r).rooms.length,2);});
+test('does not manufacture a plan from blank paper or tiny text fragments',()=>{const r=raster(300,200);for(let x=20;x<100;x+=10)bar(r,x,30,3,8);assert.equal(traceRooms(r).rooms.length,0);});
+test('an open colored hallway is not split by continuations of room walls',()=>{const r=raster(400,300);for(let y=30;y<265;y++)for(let x=30;x<365;x++)r.data.set([224,216,199,255],(y*400+x)*4);bar(r,25,25,345,5);bar(r,25,265,345,5);bar(r,25,25,5,245);bar(r,365,25,5,245);bar(r,30,100,335,5);bar(r,130,100,5,165);bar(r,250,100,5,165);const result=traceRooms(r);assert.equal(result.rooms.length,4);const hall=result.rooms.find(v=>v.seed.y<.33);assert.ok(hall);assert.ok(Math.max(...hall.points.map(v=>v.x))-Math.min(...hall.points.map(v=>v.x))>.8);});
+test('rotation preserves room topology and all emitted polygons remain valid',async()=>{const {validPolygon}=await import('../src/plan-core.mjs');const r=raster(300,200);outline(r);bar(r,120,20,5,70);bar(r,120,85,55,5);bar(r,170,85,5,95);const rotated=raster(200,300);for(let y=0;y<200;y++)for(let x=0;x<300;x++)rotated.data.set(r.data.subarray((y*300+x)*4,(y*300+x+1)*4),(x*200+199-y)*4);const result=traceRooms(rotated);assert.equal(result.rooms.length,2);assert.ok(result.rooms.every(v=>validPolygon(v.points)&&v.points.length===6));});
