@@ -46,10 +46,19 @@ export function traceRooms({width:w,height:h,data}){
   loops.sort((a,b)=>Math.abs(signedArea(b))-Math.abs(signedArea(a)));if(!loops.length)continue;
   let p=loops[0];p=p.filter((v,i)=>{const a=p[(i+p.length-1)%p.length],b=p[(i+1)%p.length];return (v.x-a.x)*(b.y-v.y)!==(v.y-a.y)*(b.x-v.x);});
   if(p.length>4){let far=1;for(let i=2;i<p.length;i++)if(distance(p[0],p[i])>distance(p[0],p[far]))far=i;p=[...simplify(p.slice(0,far+1),2).slice(0,-1),...simplify([...p.slice(far),p[0]],2).slice(0,-1)];}
-  const points=p.map(v=>({x:v.x/w,y:v.y/h}));if(!validPolygon(points))continue;
+  p=alignRasterEdges(p);const points=p.map(v=>({x:v.x/w,y:v.y/h}));if(!validPolygon(points))continue;
   rooms.push({id:'region-'+(rooms.length+1),points,seed,pixelArea:r.size});
  }
  return {rooms:rooms.slice(0,30),warnings:['Контуры выделены по линиям изображения; дверные и оконные разрывы замкнуты автоматически. Проверьте проёмы и открытые зоны.']};
 }
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 function simplify(p,tolerance){if(p.length<=2)return p;const a=p[0],b=p.at(-1),dx=b.x-a.x,dy=b.y-a.y,den=dx*dx+dy*dy;let max=0,index=0;for(let i=1;i<p.length-1;i++){const t=den?Math.max(0,Math.min(1,((p[i].x-a.x)*dx+(p[i].y-a.y)*dy)/den)):0,d=Math.hypot(p[i].x-a.x-t*dx,p[i].y-a.y-t*dy);if(d>max){max=d;index=i;}}return max>tolerance?[...simplify(p.slice(0,index+1),tolerance).slice(0,-1),...simplify(p.slice(index),tolerance)]:[a,b];}
+
+function alignRasterEdges(points){
+ const p=points.map(v=>({...v}));
+ for(const [axis,other] of [['x','y'],['y','x']]){const parent=p.map((_,i)=>i),root=i=>parent[i]===i?i:(parent[i]=root(parent[i]));
+ for(let i=0;i<p.length;i++){const j=(i+1)%p.length;if(Math.abs(p[i][axis]-p[j][axis])<=2&&Math.abs(p[i][other]-p[j][other])>4)parent[root(j)]=root(i);}
+ const groups=new Map();p.forEach((v,i)=>{const id=root(i);if(!groups.has(id))groups.set(id,[]);groups.get(id).push(i);});for(const ids of groups.values()){const value=ids.reduce((sum,i)=>sum+p[i][axis],0)/ids.length;for(const i of ids)p[i][axis]=value;}
+ }
+ return p.filter((v,i)=>{const a=p[(i+p.length-1)%p.length],b=p[(i+1)%p.length];return Math.abs((v.x-a.x)*(b.y-v.y)-(v.y-a.y)*(b.x-v.x))>1e-8;});
+}
