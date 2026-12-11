@@ -74,7 +74,7 @@ function render(){
   $('#room-list').innerHTML=plan.rooms.length?plan.rooms.map((r,i)=>`<button class="room-row ${r.id===selected?'selected':''}" data-room="${esc(r.id)}"><span class="room-dot" style="background:${colors[i%colors.length]}"></span><span>${esc(r.name)}<small>${formatArea(r)}${suspect(r.id)?' · Сверьте контур':''}</small></span><span class="review-check" aria-label="${r.reviewed?'Проверено':'Нужно проверить'}">${r.reviewed?'✓':'○'}</span></button>`).join(''):'<p class="hint">Добавьте контур комнаты или запустите распознавание.</p>';
   $('#room-list').querySelectorAll('[data-room]').forEach(b=>b.onclick=()=>{if(busy)return;selected=b.dataset.room;setTool('select');});
   $('#undo').disabled=!history.length||busy;$('#export-plan').disabled=!image||busy;
-  $('#trace-rooms').disabled=!image||busy;$('#analyze').disabled=!image||!api.enabled||busy||!$('#analysis-consent').checked;
+  $('#trace-rooms').disabled=!image||busy;$('#analyze').disabled=!image||!api.enabled||busy;
   $('#cancel-analysis').hidden=!busy;$('#plan-file').disabled=busy;$('#example').disabled=busy;$('#import-plan').disabled=busy;$('#add-room').disabled=!image||busy;
   document.querySelectorAll('[data-tool]').forEach(b=>{b.disabled=!image||busy;b.classList.toggle('active',b.dataset.tool===tool);b.setAttribute('aria-pressed',String(b.dataset.tool===tool));});
   $('#finish-room').hidden=tool!=='room'||pending.length<3;$('#cancel-drawing').hidden=!pending.length;
@@ -84,7 +84,7 @@ function render(){
 }
 const hints={select:'Выберите объект. Перетаскивайте его точки; стрелки тоже работают.',room:'Поставьте точки по внутренним углам комнаты, затем нажмите «Замкнуть контур».',wall:'Две точки вдоль стены. Длинную стену можно разделить на отрезки.',door:'Две точки по краям дверного проёма, вдоль стены.',window:'Две точки по краям окна, вдоль стены.',scale:'Отметьте два конца известного расстояния, затем введите его длину.'};
 function setTool(value){if(busy)return;tool=value;pending=[];replacingRoom='';if(value!=='select'){showContours=true;$('#toggle-contours').textContent='Только исходник';}$('#tool-help').textContent=hints[tool];render();}
-function resetImage(blob,w,h,fileName,raster){sourceRaster=raster||null;showContours=true;replacingRoom='';$('#toggle-contours').textContent='Только исходник';if(imageURL)URL.revokeObjectURL(imageURL);image=blob;imageURL=URL.createObjectURL(blob);width=w;height=h;name=fileName;selected='';history=[];pending=[];zoom=1;plan=emptyPlan();tool='select';$('#features-reviewed').checked=false;$('#allow-approximate').checked=false;$('#analysis-consent').checked=false;}
+function resetImage(blob,w,h,fileName,raster){sourceRaster=raster||null;showContours=true;replacingRoom='';$('#toggle-contours').textContent='Только исходник';if(imageURL)URL.revokeObjectURL(imageURL);image=blob;imageURL=URL.createObjectURL(blob);width=w;height=h;name=fileName;selected='';history=[];pending=[];zoom=1;plan=emptyPlan();tool='select';$('#features-reviewed').checked=false;$('#allow-approximate').checked=false;}
 async function prepare(blob){
   if(blob.size>15*1024*1024)throw Error('Файл больше 15 МБ. Сохраните уменьшенную копию.');
   if(!['image/jpeg','image/png','image/webp'].includes(blob.type))throw Error('Для разметки нужен JPG, PNG или WebP. Сохраните страницу PDF как изображение.');
@@ -123,7 +123,6 @@ $('#zoom-in').onclick=()=>{zoom=Math.min(3,zoom+.25);paint();};$('#zoom-out').on
 $('#toggle-contours').onclick=()=>{showContours=!showContours;if(!showContours){showSource=true;$('#toggle-source').textContent='Скрыть подложку';$('#toggle-source').setAttribute('aria-pressed','true');}$('#toggle-contours').textContent=showContours?'Только исходник':'Показать контуры';paint();};
 $('#toggle-source').onclick=()=>{showSource=!showSource;$('#toggle-source').textContent=showSource?'Скрыть подложку':'Показать подложку';$('#toggle-source').setAttribute('aria-pressed',String(showSource));paint();};
 for(const id of ['features-reviewed','allow-approximate'])$('#'+id).onchange=()=>{plan.confirmedAt=null;persist();summary();};
-$('#analysis-consent').onchange=()=>render();
 function tracedDraft(){
  if(!sourceRaster)throw Error('Сначала загрузите изображение плана.');
  const result=traceRooms(sourceRaster);
@@ -139,7 +138,7 @@ async function coordinateReference(regions){
 }
 const dataURL=blob=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(blob);});
 $('#analyze').onclick=async()=>{
-  if(!image||busy||!api.enabled||!$('#analysis-consent').checked)return;
+  if(!image||busy||!api.enabled)return;
   if(plan.rooms.length&&!confirm('Новый анализ заменит текущую разметку. Продолжить? Изменение можно отменить.'))return;
   busy=true;controller=new AbortController();let canceled=false;$('#cancel-analysis').onclick=()=>{canceled=true;controller.abort();};const timer=setTimeout(()=>controller.abort(),120000);render();$('#analysis-progress').textContent='Выделяем стены по изображению, затем читаем подписи. Обычно это занимает до двух минут.';
   try{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const regions=tracedDraft();const response=await fetch('api/plan/analyze',{method:'POST',signal:controller.signal,headers:{'Content-Type':'application/json','X-Plan-Access-Code':$('#access-code').value},body:JSON.stringify({image:await dataURL(image),coordinateReference:await coordinateReference(regions),regions:regions.map(r=>({id:r.id,points:r.points}))})});const result=await response.json();if(!response.ok)throw Error(result.error||'Не удалось распознать план.');const next=validatePlan(result.plan);if(!next.rooms.length){plan.warnings=next.warnings;notice(next.warnings[0]||'На изображении не найдены комнаты. Попробуйте другой план.');}else{remember();plan=next;plan.source='ai';plan.confirmedAt=null;plan.rooms.forEach(r=>r.reviewed=false);selected=plan.rooms[0].id;invalidate();notice('Черновик готов. Проверьте каждую комнату и масштаб.');}persist();}
@@ -166,7 +165,7 @@ async function boot(){
   render();
   try{const r=await fetch('api/plan/status',{signal:AbortSignal.timeout(6000)});if(r.ok){const body=await r.json();api={enabled:body.enabled===true,requiresCode:body.requiresCode===true};}}catch{}
   $('#api-status').textContent=api.enabled?'ИИ доступен':'Ручной режим';$('#api-help').textContent=api.enabled?'Границы определяются по линиям плана; ИИ читает подписи и площади. Открытые зоны могут иметь общий контур.':'Автоанализ ещё не подключён. Добавляйте комнаты и проёмы инструментами справа — ручная разметка уже работает.';
-  $('#consent-wrap').hidden=!api.enabled;$('#access-wrap').hidden=!api.requiresCode;render();
+  $('#analysis-notice').hidden=!api.enabled;$('#access-wrap').hidden=!api.requiresCode;render();
 }
 new ResizeObserver(()=>paint()).observe($('#canvas-scroll'));
 await boot();
