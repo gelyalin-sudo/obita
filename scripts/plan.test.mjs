@@ -78,3 +78,9 @@ test('coordinate reference is additional evidence and known reasoning models req
  let request;await analyze(png,{key:'test',model:'gpt-5.4-mini'},{coordinateReference:png,fetchImpl:async(url,opts)=>{request=JSON.parse(opts.body);return upstream(sample())();}});
  const images=request.input[0].content.filter(v=>v.type==='input_image');assert.equal(images.length,2);assert.equal(images[0].image_url,png);assert.equal(images[1].image_url,png);assert.equal(request.reasoning.effort,'medium');
 });
+test('HTTP routes pixel regions to label-only analysis and preserves exact boundaries',async()=>{
+ const region={id:'region-1',points:[{x:.1,y:.1},{x:.6,y:.1},{x:.6,y:.4},{x:.3,y:.4},{x:.3,y:.7},{x:.1,y:.7}]};let request;
+ await withServer({env:{OPENAI_API_KEY:'test',OPENAI_PLAN_MODEL:'test'},fetchImpl:async(url,opts)=>{request=JSON.parse(opts.body);return {ok:true,json:async()=>({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({rooms:[{regionId:'region-1',name:'Спальня',type:'bedroom',areaM2:16}],warnings:[]})}]}]})};}},async base=>{
+ const r=await fetch(base+'/api/plan/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image:png,coordinateReference:png,regions:[region]})});assert.equal(r.status,200);assert.deepEqual((await r.json()).plan.rooms[0].points,region.points);assert.equal(request.text.format.name,'room_labels');
+ });
+});

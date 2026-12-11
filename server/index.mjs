@@ -1,3 +1,4 @@
+import {labelRegions,validateRegions} from './plan-labels.mjs';
 import {createServer} from 'node:http';
 import {readFile,stat} from 'node:fs/promises';
 import {resolve,extname,sep} from 'node:path';
@@ -22,8 +23,8 @@ export function createApp({env=process.env,fetchImpl=fetch,root=resolve(fileURLT
         if(Number(req.headers['content-length'])>7200000)throw new ApiError(413,'Изображение слишком большое.');
         const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>7200000)throw new ApiError(413,'Изображение слишком большое.');chunks.push(chunk);}
         let body;try{body=JSON.parse(Buffer.concat(chunks).toString());}catch{throw new ApiError(400,'Не удалось прочитать запрос.');}
-        const image=validateImage(body);let coordinateReference;if(body.coordinateReference!==undefined){if(typeof body.coordinateReference!=='string'||body.coordinateReference.length>1400000)throw new ApiError(413,'Координатная подложка слишком большая.');coordinateReference=validateImage({image:body.coordinateReference});}release=limiter.take();
-        json(res,200,await analyze(image,s,{fetchImpl,signal:controller.signal,coordinateReference}));
+        const image=validateImage(body);let coordinateReference;if(body.coordinateReference!==undefined){if(typeof body.coordinateReference!=='string'||body.coordinateReference.length>1400000)throw new ApiError(413,'Координатная подложка слишком большая.');coordinateReference=validateImage({image:body.coordinateReference});}const regions=body.regions===undefined?null:validateRegions(body.regions);release=limiter.take();
+        json(res,200,regions?await labelRegions(image,coordinateReference,regions,s,{fetchImpl,signal:controller.signal}):await analyze(image,s,{fetchImpl,signal:controller.signal,coordinateReference}));
       }catch(e){if(!res.destroyed)json(res,e.status||500,{error:e instanceof ApiError?e.message:'Не удалось обработать план. Попробуйте ещё раз.'});}
       finally{clearTimeout(timer);release?.();}return;
     }

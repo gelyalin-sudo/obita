@@ -30,7 +30,7 @@ export function validatePlan(input){
   const walls=input.walls.map(line),openings=input.openings.map(v=>{if(!['door','window'].includes(v.kind))throw Error('Неизвестный тип проёма.');return {...line(v),kind:v.kind};});
   if(!Array.isArray(input.warnings)||input.warnings.length>30||!input.warnings.every(v=>text(v,500)))throw Error('Некорректные замечания к плану.');
   let scale=null;if(input.scale){const s=input.scale;if(!point(s.a)||!point(s.b)||!number(s.meters,.05,100)||Math.hypot(s.a.x-s.b.x,s.a.y-s.b.y)<.005)throw Error('Проверьте отрезок масштаба и его длину.');scale={a:{...s.a},b:{...s.b},meters:s.meters};}
-  return {version:1,rooms,walls,openings,warnings:[...input.warnings],scale,source:['ai','example'].includes(input.source)?input.source:'manual',approximate:!scale||input.approximate!==false,confirmedAt:typeof input.confirmedAt==='string'?input.confirmedAt:null};
+  return {version:1,rooms,walls,openings,warnings:[...input.warnings],scale,source:['ai','example','trace'].includes(input.source)?input.source:'manual',approximate:!scale||input.approximate!==false,confirmedAt:typeof input.confirmedAt==='string'?input.confirmedAt:null};
 }
 export function areaM2(room,scale,width,height){
   if(!scale)return null;
