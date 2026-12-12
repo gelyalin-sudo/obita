@@ -32,6 +32,8 @@ jobs:
         run: node --test scripts/obita.test.mjs
       - name: Test plan validation and API
         run: npm run test:plan
+      - name: Test personal design workflow
+        run: npm run test:design
       - name: Build site
         run: |
           npm run build
